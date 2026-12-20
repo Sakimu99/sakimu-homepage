@@ -13,6 +13,7 @@
     "selftest": "node server/selftest.mjs",
     "test": "node --test tests/*.test.mjs",
     "verify:dist": "node scripts/verify-dist.mjs",
+    "verify:runtime": "node scripts/verify-runtime.mjs",
     "cf:selftest": "node scripts/cf-selftest.mjs",
     "cf:deploy": "wrangler pages deploy dist",
     "lint": "eslint .",
