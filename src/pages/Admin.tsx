@@ -264,6 +264,9 @@ export default function Admin() {
             <input
               id="admin-token"
               type="password"
+              autoComplete="current-password"
+              aria-invalid={Boolean(error)}
+              aria-describedby={error ? 'admin-login-error' : undefined}
               className="mt-2 w-full rounded-2xl border border-pink-100 bg-[#fffafc] px-4 py-3 text-sm outline-none focus:border-[#f27dab] focus:ring-4 focus:ring-pink-100"
               placeholder=".env 中的 ADMIN_TOKEN"
               value={tokenInput}
@@ -277,7 +280,7 @@ export default function Admin() {
               进入后台
             </button>
             {error && (
-              <div role="alert" className="mt-4 rounded-2xl bg-red-50 px-4 py-3 text-xs text-red-600">
+              <div id="admin-login-error" role="alert" className="mt-4 rounded-2xl bg-red-50 px-4 py-3 text-xs text-red-600">
                 {error}
               </div>
             )}

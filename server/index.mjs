@@ -21,6 +21,7 @@ import {
   isNoIndexPagePath,
   parseAdminLimit,
   sanitizeLogValue,
+  sanitizeOrderIdParam,
   validatePathParam,
 } from '../shared/http-security.js'
 
@@ -162,7 +163,7 @@ export function createApp({
           )
           return res.status(200).type('text/plain; charset=utf-8').send('success')
         } catch (error) {
-          console.error('[notify] 处理异常', error?.message ?? error)
+          console.error('[notify] 处理异常', sanitizeLogValue(error?.message ?? 'unknown_error', 200))
           return res.status(200).type('text/plain; charset=utf-8').send('failure')
         }
       }),
@@ -174,7 +175,7 @@ export function createApp({
     .get(
       asyncRoute(async (req, res) => {
         const params = { ...req.query }
-        const outTradeNo = String(params.out_trade_no ?? '')
+        const outTradeNo = sanitizeOrderIdParam(typeof params.out_trade_no === 'string' ? params.out_trade_no : '')
         const target = new URL(`${config.baseUrl}/deposit/result`)
 
         if (outTradeNo) {
@@ -185,7 +186,7 @@ export function createApp({
               const { order } = await service.syncOrder(outTradeNo)
               target.searchParams.set('status', order.status)
             } catch (error) {
-              console.warn('[return] 主动查询失败：', error?.message ?? error)
+              console.warn('[return] 主动查询失败：', sanitizeLogValue(error?.message ?? 'unknown_error', 200))
             }
           }
         } else {
@@ -270,9 +271,9 @@ export function createApp({
   /* 运营后台接口（x-admin-token）                                        */
   /* ------------------------------------------------------------------ */
 
-  function adminGuard(req, _res, next) {
+  async function adminGuard(req, _res, next) {
     try {
-      service.requireAdmin(req.get('x-admin-token'))
+      await service.requireAdmin(req.get('x-admin-token'))
       next()
     } catch (error) {
       next(error)
@@ -398,6 +399,13 @@ export function createApp({
     res.sendFile(path.join(config.publicDir, 'index.html'))
   })
 
+  app.use((_req, res) => {
+    res.setHeader('allow', 'GET, HEAD')
+    res.setHeader('cache-control', 'no-store')
+    res.setHeader('x-robots-tag', 'noindex, nofollow')
+    res.status(405).type('text/plain; charset=utf-8').send('Method Not Allowed')
+  })
+
   /* ------------------------------------------------------------------ */
   /* 错误处理                                                            */
   /* ------------------------------------------------------------------ */
@@ -428,7 +436,7 @@ export function createApp({
         message: '请求格式不正确',
       })
     }
-    console.error('[error]', error?.message ?? error)
+    console.error('[error]', sanitizeLogValue(error?.message ?? 'unknown_error', 200))
     res.status(500).json({ ok: false, code: 'INTERNAL_ERROR', message: '服务器开小差了，请稍后再试' })
   })
 

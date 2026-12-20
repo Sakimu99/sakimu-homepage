@@ -9,15 +9,26 @@
  */
 import crypto from 'node:crypto'
 import fs from 'node:fs'
+import net from 'node:net'
 import path from 'node:path'
 import { spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
-const PORT = Number(process.env.CF_SELFTEST_PORT || 8788)
-const BASE = `http://127.0.0.1:${PORT}`
 const DEV_VARS = path.join(ROOT, '.dev.vars')
 const ADMIN_TOKEN = 'cf-selftest-token'
+
+function findFreePort() {
+  return new Promise((resolve, reject) => {
+    const server = net.createServer()
+    server.unref()
+    server.on('error', reject)
+    server.listen(0, '127.0.0.1', () => {
+      const { port } = server.address()
+      server.close(() => resolve(port))
+    })
+  })
+}
 
 let passed = 0
 let failed = 0
@@ -42,12 +53,15 @@ function signContent(params, excludeSignType) {
     .join('&')
 }
 
-async function waitForServer(timeoutMs = 40000) {
+async function waitForServer(baseUrl, childState, timeoutMs = 40000) {
   const deadline = Date.now() + timeoutMs
   let lastError = ''
   while (Date.now() < deadline) {
+    if (childState.exited) {
+      throw new Error(`wrangler 提前退出（exit=${childState.code ?? 'signal'}）`)
+    }
     try {
-      const res = await fetch(`${BASE}/api/health`)
+      const res = await fetch(`${baseUrl}/api/health`)
       if (res.ok) return await res.json()
     } catch (error) {
       lastError = error.message
@@ -61,6 +75,9 @@ async function main() {
   if (!fs.existsSync(path.join(ROOT, 'dist', 'index.html'))) {
     throw new Error('请先 npm run build')
   }
+
+  const PORT = Number(process.env.CF_SELFTEST_PORT) || (await findFreePort())
+  const BASE = `http://127.0.0.1:${PORT}`
 
   const { publicKey, privateKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 })
   const privateB64 = privateKey.export({ type: 'pkcs8', format: 'der' }).toString('base64')
@@ -90,11 +107,17 @@ async function main() {
   )
 
   let log = ''
+  const childState = { exited: false, code: null }
   child.stdout.on('data', (chunk) => (log += chunk.toString()))
   child.stderr.on('data', (chunk) => (log += chunk.toString()))
+  child.on('exit', (code) => {
+    childState.exited = true
+    childState.code = code
+  })
 
+  let startupFailed = false
   try {
-    const health = await waitForServer()
+    const health = await waitForServer(BASE, childState)
     console.log('\n【1】运行时与配置')
     check('health 可用', health.ok === true, health)
     check('运行在 Cloudflare Pages Functions', health.runtime === 'cloudflare-pages', health)
@@ -213,6 +236,12 @@ async function main() {
     check('无口令 401', denied.status === 401, denied.status)
 
     const adminRes = await fetch(`${BASE}/api/admin/orders`, { headers: { 'x-admin-token': ADMIN_TOKEN } })
+    check(
+      'API 响应头无重复拼接（no-store + noindex）',
+      adminRes.headers.get('cache-control') === 'no-store' &&
+        adminRes.headers.get('x-robots-tag') === 'noindex, nofollow',
+      { cc: adminRes.headers.get('cache-control'), robots: adminRes.headers.get('x-robots-tag') },
+    )
     const adminBody = await adminRes.json()
     check('口令正确可读列表', adminRes.status === 200 && adminBody.orders?.length === baseTotal + 2, {
       got: adminBody.orders?.length,
@@ -232,10 +261,13 @@ async function main() {
 
     const unknownApi = await fetch(`${BASE}/api/nope`)
     check('未知接口返回 JSON 404', unknownApi.status === 404 && (unknownApi.headers.get('content-type') || '').includes('json'))
+  } catch (error) {
+    startupFailed = true
+    throw error
   } finally {
     child.kill()
     await new Promise((resolve) => setTimeout(resolve, 500))
-    if (failed > 0) console.error('\n----- wrangler 输出（末尾）-----\n' + log.slice(-2500))
+    if (failed > 0 || startupFailed) console.error('\n----- wrangler 输出（末尾）-----\n' + log.slice(-2500))
     fs.rmSync(DEV_VARS, { force: true })
   }
 

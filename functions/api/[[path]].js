@@ -15,6 +15,7 @@ import {
   parseAdminLimit,
   safeDecodeParam,
   sanitizeLogValue,
+  sanitizeOrderIdParam,
 } from '../../shared/http-security.js'
 
 function json(data, status = 200, extraHeaders = {}) {
@@ -138,14 +139,14 @@ export async function onRequest(context) {
         )
         return textResponse('success', 200)
       } catch (error) {
-        console.error('[notify] error', error?.message ?? error)
+        console.error('[notify] error', sanitizeLogValue(error?.message ?? 'unknown_error', 200))
         return textResponse('failure', 200)
       }
     }
 
     if (path === '/api/alipay/return') {
       if (method !== 'GET') return methodNotAllowed('GET')
-      const outTradeNo = url.searchParams.get('out_trade_no') || ''
+      const outTradeNo = sanitizeOrderIdParam(url.searchParams.get('out_trade_no'))
       const target = new URL(`${config.baseUrl}/deposit/result`)
       if (outTradeNo) {
         target.searchParams.set('out_trade_no', outTradeNo)
@@ -153,7 +154,7 @@ export async function onRequest(context) {
           const { order } = await service.syncOrder(outTradeNo)
           target.searchParams.set('status', order.status)
         } catch (error) {
-          console.warn('[return] 主动查询失败：', error?.message ?? error)
+          console.warn('[return] 主动查询失败：', sanitizeLogValue(error?.message ?? 'unknown_error', 200))
         }
       } else {
         target.searchParams.set('status', 'UNKNOWN')
@@ -212,7 +213,7 @@ export async function onRequest(context) {
 
     /* ---------------- 运营后台 ---------------- */
     if (path.startsWith('/api/admin/')) {
-      service.requireAdmin(request.headers.get('x-admin-token'))
+      await service.requireAdmin(request.headers.get('x-admin-token'))
 
       if (path === '/api/admin/orders') {
         if (method !== 'GET') return methodNotAllowed('GET')
@@ -256,7 +257,7 @@ export async function onRequest(context) {
     if (error instanceof ApiError) {
       return json({ ok: false, code: error.code, message: error.message, detail: error.detail }, error.status)
     }
-    console.error('[api] unhandled', error?.stack ?? error)
+    console.error('[api] unhandled', sanitizeLogValue(error?.message ?? 'unknown_error', 200))
     return json({ ok: false, code: 'INTERNAL_ERROR', message: '服务器开小差了，请稍后再试' }, 500)
   }
 }

@@ -50,6 +50,8 @@ function createMemoryKv() {
   }
 }
 
+const ADMIN_TOKEN = 'verify-runtime-ephemeral-token'
+
 async function startRuntimeServer() {
   const { publicKey, privateKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 })
   const shared = buildAlipayConfig({
@@ -58,7 +60,7 @@ async function startRuntimeServer() {
     ALIPAY_APP_ID: '2021000000000000',
     ALIPAY_PRIVATE_KEY: privateKey.export({ type: 'pkcs8', format: 'der' }).toString('base64'),
     ALIPAY_PUBLIC_KEY: publicKey.export({ type: 'spki', format: 'der' }).toString('base64'),
-    ADMIN_TOKEN: 'verify-runtime-ephemeral-token',
+    ADMIN_TOKEN,
     DEPOSIT_AMOUNT: '5.00',
   })
   const config = { port: 0, publicDir: DIST, dataDir: DIST, ...shared }
@@ -249,6 +251,73 @@ async function runWithNodePlaywright(chromium, origin) {
       }
       await context.close()
     }
+
+    // 交互 E2E：键盘跳过导航 -> 首页下单 -> /pay 订单展示 -> /deposit/admin 空口令/错误口令(401)/正确登录/筛选/退出
+    const e2eContext = await browser.newContext({ viewport: { width: 1440, height: 900 } })
+    const e2ePage = await e2eContext.newPage()
+    const e2ePageErrs = []
+    await e2ePage.addInitScript(() => {
+      globalThis.__cspViolations = []
+      document.addEventListener('securitypolicyviolation', (e) => {
+        globalThis.__cspViolations.push({ directive: e.violatedDirective, blocked: e.blockedURI })
+      })
+    })
+    e2ePage.on('pageerror', (e) => e2ePageErrs.push(String(e)))
+
+    await e2ePage.goto(`${origin}/`, { waitUntil: 'networkidle' })
+    await e2ePage.keyboard.press('Tab')
+    const focusedSkip = await e2ePage.evaluate(() =>
+      document.activeElement?.matches?.('a.skip-link[href="#main-content"]') ?? false,
+    )
+    if (!focusedSkip) failures.push('e2e: Tab did not focus skip-link on /')
+
+    await e2ePage.fill('#deposit-name', 'E2E 验收客户')
+    await e2ePage.fill('#deposit-contact', '13800009999')
+    await e2ePage.click('button[aria-label="同意预定须知"]')
+    await e2ePage.click('#deposit button[type="submit"]')
+    await e2ePage.waitForURL(/\/pay\?no=SM/, { timeout: 10_000 })
+    const createdOrderNo = new URL(e2ePage.url()).searchParams.get('no') || ''
+    if (!createdOrderNo.startsWith('SM')) {
+      failures.push(`e2e: deposit checkout did not navigate to /pay?no=SM...: ${e2ePage.url()}`)
+    } else {
+      await e2ePage.locator(`text=${createdOrderNo}`).first().waitFor({ timeout: 5000 })
+      console.log(`  ✓ e2e     checkout -> /pay (${createdOrderNo})`)
+    }
+
+    await e2ePage.goto(`${origin}/deposit/admin`, { waitUntil: 'networkidle' })
+    await e2ePage.click('form button[type="submit"]')
+    const blankAlert = await e2ePage.locator('#admin-login-error[role="alert"]').textContent()
+    const invalidAttr = await e2ePage.locator('#admin-token').getAttribute('aria-invalid')
+    if (!blankAlert?.includes('口令') || invalidAttr !== 'true') {
+      failures.push(`e2e: admin blank validation failed (alert=${blankAlert}, aria-invalid=${invalidAttr})`)
+    }
+
+    await e2ePage.fill('#admin-token', 'wrong-admin-token-401')
+    await e2ePage.click('form button[type="submit"]')
+    await e2ePage.locator('#admin-login-error[role="alert"]').waitFor({ timeout: 5000 })
+    const badCredAlert = await e2ePage.locator('#admin-login-error[role="alert"]').textContent()
+    const clearedSession = await e2ePage.evaluate(() => sessionStorage.getItem('sakimu.admin.token'))
+    if (!badCredAlert?.includes('失效') || clearedSession !== null) {
+      failures.push(`e2e: admin invalid-token flow failed (alert=${badCredAlert}, session=${clearedSession})`)
+    }
+
+    await e2ePage.fill('#admin-token', ADMIN_TOKEN)
+    await e2ePage.click('form button[type="submit"]')
+    await e2ePage.locator(`text=${createdOrderNo}`).first().waitFor({ timeout: 5000 })
+    await e2ePage.selectOption('select[aria-label="按订单状态筛选"]', 'PAID')
+    await e2ePage.locator('text=还没有订单').waitFor({ timeout: 5000 })
+    await e2ePage.selectOption('select[aria-label="按订单状态筛选"]', '')
+    await e2ePage.locator(`text=${createdOrderNo}`).first().waitFor({ timeout: 5000 })
+    await e2ePage.locator('button:has-text("退出")').click()
+    await e2ePage.locator('#admin-token').waitFor({ timeout: 5000 })
+    const loggedOutSession = await e2ePage.evaluate(() => sessionStorage.getItem('sakimu.admin.token'))
+    if (loggedOutSession !== null) failures.push('e2e: admin logout did not clear sessionStorage')
+
+    const e2eCsp = await e2ePage.evaluate(() => globalThis.__cspViolations || [])
+    if (e2eCsp.length) failures.push(`e2e: csp=${JSON.stringify(e2eCsp)}`)
+    if (e2ePageErrs.length) failures.push(`e2e: pageerr=${e2ePageErrs.join('; ')}`)
+    console.log('  ✓ e2e     admin auth (blank/401/login/filter/logout) + skip-link')
+    await e2eContext.close()
   } finally {
     await browser.close()
   }
@@ -263,6 +332,7 @@ from playwright.sync_api import sync_playwright
 
 origin = sys.argv[1]
 routes = json.loads(sys.argv[2])
+admin_token = sys.argv[3]
 failures = []
 checks = 0
 
@@ -357,6 +427,65 @@ with sync_playwright() as p:
                 print(f"  ✓ {vp_name:7s} {route:16s} CSP=OK ovfX=0 h1=1 imgs={len(info['imgs'])}")
             page.close()
         context.close()
+
+    e2e_ctx = browser.new_context(viewport={"width": 1440, "height": 900})
+    e2e_page = e2e_ctx.new_page()
+    e2e_page_errs = []
+    e2e_page.add_init_script("window.__cspViolations=[];document.addEventListener('securitypolicyviolation',e=>window.__cspViolations.push({d:e.violatedDirective,b:e.blockedURI}));")
+    e2e_page.on("pageerror", lambda e: e2e_page_errs.append(str(e)))
+
+    e2e_page.goto(f"{origin}/", wait_until="networkidle")
+    e2e_page.keyboard.press("Tab")
+    if not e2e_page.evaluate('''() => Boolean(document.activeElement?.matches?.('a.skip-link[href="#main-content"]'))'''):
+        failures.append("e2e: Tab did not focus skip-link on /")
+
+    e2e_page.fill("#deposit-name", "E2E 验收客户")
+    e2e_page.fill("#deposit-contact", "13800009999")
+    e2e_page.click('button[aria-label="同意预定须知"]')
+    e2e_page.click('#deposit button[type="submit"]')
+    e2e_page.wait_for_url("**/pay?no=SM*", timeout=10000)
+    from urllib.parse import urlparse, parse_qs
+    created_no = parse_qs(urlparse(e2e_page.url).query).get("no", [""])[0]
+    if not created_no.startswith("SM"):
+        failures.append(f"e2e: deposit checkout did not navigate to /pay?no=SM...: {e2e_page.url}")
+    else:
+        e2e_page.locator(f"text={created_no}").first.wait_for(timeout=5000)
+        print(f"  ✓ e2e     checkout -> /pay ({created_no})")
+
+    e2e_page.goto(f"{origin}/deposit/admin", wait_until="networkidle")
+    e2e_page.click('form button[type="submit"]')
+    blank_alert = e2e_page.locator('#admin-login-error[role="alert"]').text_content() or ""
+    invalid_attr = e2e_page.locator("#admin-token").get_attribute("aria-invalid")
+    if "口令" not in blank_alert or invalid_attr != "true":
+        failures.append(f"e2e: admin blank validation failed (alert={blank_alert}, aria-invalid={invalid_attr})")
+
+    e2e_page.fill("#admin-token", "wrong-admin-token-401")
+    e2e_page.click('form button[type="submit"]')
+    e2e_page.locator('#admin-login-error[role="alert"]').wait_for(timeout=5000)
+    bad_cred = e2e_page.locator('#admin-login-error[role="alert"]').text_content() or ""
+    cleared = e2e_page.evaluate("() => sessionStorage.getItem('sakimu.admin.token')")
+    if "失效" not in bad_cred or cleared is not None:
+        failures.append(f"e2e: admin invalid-token flow failed (alert={bad_cred}, session={cleared})")
+
+    e2e_page.fill("#admin-token", admin_token)
+    e2e_page.click('form button[type="submit"]')
+    e2e_page.locator(f"text={created_no}").first.wait_for(timeout=5000)
+    e2e_page.select_option('select[aria-label="按订单状态筛选"]', "PAID")
+    e2e_page.locator("text=还没有订单").wait_for(timeout=5000)
+    e2e_page.select_option('select[aria-label="按订单状态筛选"]', "")
+    e2e_page.locator(f"text={created_no}").first.wait_for(timeout=5000)
+    e2e_page.locator('button:has-text("退出")').click()
+    e2e_page.locator("#admin-token").wait_for(timeout=5000)
+    if e2e_page.evaluate("() => sessionStorage.getItem('sakimu.admin.token')") is not None:
+        failures.append("e2e: admin logout did not clear sessionStorage")
+
+    e2e_csp = e2e_page.evaluate("() => window.__cspViolations || []")
+    if e2e_csp:
+        failures.append(f"e2e: csp={e2e_csp}")
+    if e2e_page_errs:
+        failures.append(f"e2e: pageerr={e2e_page_errs}")
+    print("  ✓ e2e     admin auth (blank/401/login/filter/logout) + skip-link")
+    e2e_ctx.close()
     browser.close()
 
 print(json.dumps({"checks": checks, "failures": failures}))
@@ -364,7 +493,7 @@ print(json.dumps({"checks": checks, "failures": failures}))
 
   for (const bin of process.platform === 'win32' ? ['python', 'python3'] : ['python3', 'python']) {
     const res = await new Promise((resolveRun) => {
-      const child = spawn(bin, ['-c', pyScript, origin, JSON.stringify(ROUTES)], { stdio: ['ignore', 'pipe', 'pipe'] })
+      const child = spawn(bin, ['-c', pyScript, origin, JSON.stringify(ROUTES), ADMIN_TOKEN], { stdio: ['ignore', 'pipe', 'pipe'] })
       let stdout = ''
       let stderr = ''
       child.stdout.on('data', (chunk) => {

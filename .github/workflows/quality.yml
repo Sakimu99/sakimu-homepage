@@ -28,3 +28,12 @@ jobs:
       - run: npm run verify:dist
       - run: npm test
       - run: npm run selftest
+      - run: npm run cf:selftest
+      - name: Install Playwright Chromium for runtime E2E
+        run: |
+          npm --prefix /tmp/pw install --no-save playwright-core
+          /tmp/pw/node_modules/.bin/playwright-core install --with-deps chromium
+      - name: Run offline runtime E2E verification
+        env:
+          PLAYWRIGHT_CORE_PATH: /tmp/pw/node_modules/playwright-core/index.mjs
+        run: npm run verify:runtime

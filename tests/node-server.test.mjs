@@ -37,6 +37,7 @@ function assertApiSecurityHeaders(res) {
   assert.equal(res.headers.get('x-content-type-options'), 'nosniff')
   assert.equal(res.headers.get('x-frame-options'), 'DENY')
   assert.equal(res.headers.get('referrer-policy'), 'no-referrer')
+  assert.equal(res.headers.get('x-permitted-cross-domain-policies'), 'none')
   assert.equal(res.headers.get('cache-control'), 'no-store')
   assert.equal(res.headers.get('x-robots-tag'), 'noindex, nofollow')
 }
@@ -98,6 +99,17 @@ describe('Node server/index.mjs security & edge parity', () => {
     const ret = await fetch(`${baseUrl}/api/alipay/return`, { redirect: 'manual' })
     assert.equal(ret.status, 302)
     assertApiSecurityHeaders(ret)
+
+    const badRet = await fetch(`${baseUrl}/api/alipay/return?out_trade_no=${'X'.repeat(200)}`, { redirect: 'manual' })
+    assert.equal(badRet.status, 302)
+    assert.equal(badRet.headers.get('location'), 'https://sakimu.cn/deposit/result?status=UNKNOWN')
+    assertApiSecurityHeaders(badRet)
+
+    const hugeAdminTok = await fetch(`${baseUrl}/api/admin/orders`, {
+      headers: { 'x-admin-token': 'x'.repeat(512) },
+    })
+    assert.equal(hugeAdminTok.status, 401)
+    assertApiSecurityHeaders(hugeAdminTok)
   })
 
   it('enforces strict HTTP methods (405 + Allow) across all API routes', async () => {
@@ -210,11 +222,20 @@ describe('Node server/index.mjs security & edge parity', () => {
     assert.equal(asset.status, 200)
     assert.equal(asset.headers.get('cache-control'), 'public, max-age=31536000, immutable')
 
-    for (const sensitivePath of ['/deposit/admin', '/deposit/result', '/pay']) {
+    for (const sensitivePath of ['/admin', '/deposit/admin', '/deposit/result', '/pay']) {
       const res = await fetch(`${baseUrl}${sensitivePath}`)
       assert.equal(res.status, 200)
       assert.equal(res.headers.get('x-robots-tag'), 'noindex, nofollow')
       assert.equal(res.headers.get('cache-control'), 'no-store')
+    }
+
+    for (const badMethod of ['POST', 'OPTIONS', 'DELETE']) {
+      const res = await fetch(`${baseUrl}/`, { method: badMethod })
+      assert.equal(res.status, 405, `${badMethod} / should be 405`)
+      assert.equal(res.headers.get('allow'), 'GET, HEAD')
+      assert.equal(res.headers.get('x-robots-tag'), 'noindex, nofollow')
+      assert.equal(res.headers.get('cache-control'), 'no-store')
+      assert.equal(res.headers.get('access-control-allow-origin'), null)
     }
   })
 })

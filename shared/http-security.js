@@ -5,16 +5,19 @@ import { ApiError } from './errors.js'
 
 export const MAX_JSON_BYTES = 64 * 1024
 export const MAX_NOTIFY_BYTES = 1024 * 1024
+export const MAX_ADMIN_TOKEN_BYTES = 256
 export const DEFAULT_ADMIN_LIMIT = 100
 export const MAX_ADMIN_LIMIT = 500
 
 const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/
 const CONTROL_CHAR_GLOBAL_RE = /[\u0000-\u001f\u007f]+/g
+const TEXT_ENCODER = new TextEncoder()
 
 export const API_SECURITY_HEADERS = Object.freeze({
   'x-content-type-options': 'nosniff',
   'x-frame-options': 'DENY',
   'referrer-policy': 'no-referrer',
+  'x-permitted-cross-domain-policies': 'none',
   'cache-control': 'no-store',
   'x-robots-tag': 'noindex, nofollow',
 })
@@ -34,6 +37,8 @@ export const PAGE_SECURITY_HEADERS = Object.freeze({
 
 export function isNoIndexPagePath(pathname) {
   return (
+    pathname === '/admin' ||
+    pathname.startsWith('/admin/') ||
     pathname === '/deposit/admin' ||
     pathname.startsWith('/deposit/admin/') ||
     pathname === '/deposit/result' ||
@@ -41,6 +46,35 @@ export function isNoIndexPagePath(pathname) {
     pathname === '/pay' ||
     pathname.startsWith('/pay/')
   )
+}
+
+/** 校验跳转查询参数中的订单号（非法/超长/含控制字符时返回空串，避免被反射进 302 Location） */
+export function sanitizeOrderIdParam(raw) {
+  const trimmed = String(raw ?? '').trim()
+  if (!trimmed || trimmed.length > 128 || CONTROL_CHAR_RE.test(trimmed)) return ''
+  return trimmed
+}
+
+/**
+ * 固定长度 SHA-256 摘要逐字节恒定时间比较，杜绝口令长度/前缀时序侧信道与超大请求头 DoS。
+ */
+export async function safeTokenEqual(actual, expected) {
+  const aStr = String(actual ?? '')
+  const bStr = String(expected ?? '')
+  if (!aStr || !bStr || aStr.length > MAX_ADMIN_TOKEN_BYTES || bStr.length > MAX_ADMIN_TOKEN_BYTES) {
+    return false
+  }
+  const [aDigest, bDigest] = await Promise.all([
+    crypto.subtle.digest('SHA-256', TEXT_ENCODER.encode(aStr)),
+    crypto.subtle.digest('SHA-256', TEXT_ENCODER.encode(bStr)),
+  ])
+  const a = new Uint8Array(aDigest)
+  const b = new Uint8Array(bDigest)
+  let mismatch = a.length ^ b.length
+  for (let i = 0; i < a.length; i += 1) {
+    mismatch |= (a[i] ?? 0) ^ (b[i] ?? 0)
+  }
+  return mismatch === 0
 }
 
 export function safeDecodeParam(raw, label = '订单号') {

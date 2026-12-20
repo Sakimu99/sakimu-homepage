@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import crypto from 'node:crypto'
 import { describe, it } from 'node:test'
 import { onRequest } from '../functions/api/[[path]].js'
+import { safeTokenEqual } from '../shared/http-security.js'
 
 const ORIGIN = 'https://sakimu.cn'
 const ADMIN_TOKEN = 'test-admin-secret-token-32chars!!'
@@ -51,6 +52,7 @@ function assertApiSecurityHeaders(res) {
   assert.equal(res.headers.get('x-content-type-options'), 'nosniff')
   assert.equal(res.headers.get('x-frame-options'), 'DENY')
   assert.equal(res.headers.get('referrer-policy'), 'no-referrer')
+  assert.equal(res.headers.get('x-permitted-cross-domain-policies'), 'none')
   assert.equal(res.headers.get('cache-control'), 'no-store')
   assert.equal(res.headers.get('x-robots-tag'), 'noindex, nofollow')
 }
@@ -97,6 +99,12 @@ describe('CF Pages Functions /api/* security & contract hardening', () => {
     assert.equal(ret.status, 302)
     assert.equal(ret.headers.get('location'), `${ORIGIN}/deposit/result?status=UNKNOWN`)
     assertApiSecurityHeaders(ret)
+
+    // Oversized or control-char out_trade_no in /api/alipay/return is dropped safely
+    const badRet = await callApi(`/api/alipay/return?out_trade_no=${'X'.repeat(200)}`, { env })
+    assert.equal(badRet.status, 302)
+    assert.equal(badRet.headers.get('location'), `${ORIGIN}/deposit/result?status=UNKNOWN`)
+    assertApiSecurityHeaders(badRet)
   })
 
   it('enforces strict HTTP methods (405 + Allow) across public and state-mutating admin routes', async () => {
@@ -165,6 +173,24 @@ describe('CF Pages Functions /api/* security & contract hardening', () => {
     })
     assert.equal(declaredBig.status, 413)
 
+    // Chunked stream exceeding 64 KiB without Content-Length header
+    const chunkedStream = new ReadableStream({
+      start(controller) {
+        controller.enqueue(new Uint8Array(40 * 1024).fill(97))
+        controller.enqueue(new Uint8Array(40 * 1024).fill(98))
+        controller.close()
+      },
+    })
+    const streamReq = new Request(`${ORIGIN}/api/deposit/orders`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: chunkedStream,
+      duplex: 'half',
+    })
+    const streamRes = await onRequest({ request: streamReq, env })
+    assert.equal(streamRes.status, 413)
+    assertApiSecurityHeaders(streamRes)
+
     const bigNotify = await callApi('/api/alipay/notify', {
       method: 'POST',
       headers: { 'content-type': 'application/x-www-form-urlencoded' },
@@ -223,6 +249,15 @@ describe('CF Pages Functions /api/* security & contract hardening', () => {
       env,
     })
     assert.equal(wrongSameLen.status, 401)
+
+    const oversizedToken = await callApi('/api/admin/orders', {
+      headers: { 'x-admin-token': 'x'.repeat(512) },
+      env,
+    })
+    assert.equal(oversizedToken.status, 401)
+    assert.equal(await safeTokenEqual(ADMIN_TOKEN, ADMIN_TOKEN), true)
+    assert.equal(await safeTokenEqual('', ADMIN_TOKEN), false)
+    assert.equal(await safeTokenEqual('x'.repeat(300), 'x'.repeat(300)), false)
 
     // Create order -> 201
     const created = await callApi('/api/deposit/orders', {

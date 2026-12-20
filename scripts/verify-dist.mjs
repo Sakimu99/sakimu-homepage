@@ -139,6 +139,8 @@ async function main() {
     'X-Permitted-Cross-Domain-Policies: none',
     'Content-Security-Policy:',
     'Cache-Control: public, max-age=31536000, immutable',
+    '/api/*\n',
+    '/admin\n',
     '/pay\n',
     '/deposit/admin\n',
     '/deposit/result\n',
@@ -171,7 +173,7 @@ async function main() {
       cssRes.headers.get('cache-control') === 'public, max-age=31536000, immutable',
     )
 
-    for (const noIndexRoute of ['/pay', '/deposit/admin', '/deposit/result']) {
+    for (const noIndexRoute of ['/admin', '/pay', '/deposit/admin', '/deposit/result']) {
       const res = await fetch(`${baseUrl}${noIndexRoute}`)
       assert.equal(res.status, 200)
       check(
