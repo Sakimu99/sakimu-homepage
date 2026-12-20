@@ -164,7 +164,14 @@ describe('shared/alipay-core.js PEM/Base64 signing, charset parsing & gateway er
           timeoutMs: 20,
           fetchImpl: async (_url, { signal }) =>
             new Promise((_resolve, reject) => {
-              signal.addEventListener('abort', () => reject(signal.reason))
+              // Keep Node 22 event loop ref'd while AbortSignal.timeout fires
+              const keepAlive = setTimeout(() => reject(new Error('test timeout fallback')), 2000)
+              const onAbort = () => {
+                clearTimeout(keepAlive)
+                reject(signal.reason)
+              }
+              if (signal.aborted) onAbort()
+              else signal.addEventListener('abort', onAbort, { once: true })
             }),
         }),
       (err) => err instanceof AlipayError && err.code === 'TIMEOUT',
