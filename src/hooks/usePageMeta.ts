@@ -1,28 +1,45 @@
 import { useEffect } from 'react'
 
-type Meta = { title: string; description?: string }
+type Meta = { title: string; description?: string; robots?: string }
 
-/** 每个页面设置自己的标题与描述，离开时还原 */
-export function usePageMeta({ title, description }: Meta) {
+/** 每个页面设置自己的标题、描述与 robots 指令，离开时还原 */
+export function usePageMeta({ title, description, robots }: Meta) {
   useEffect(() => {
     const prevTitle = document.title
     document.title = title
 
-    let meta = document.querySelector('meta[name="description"]')
-    const prevDesc = meta?.getAttribute('content') ?? null
+    let descMeta = document.querySelector('meta[name="description"]')
+    const prevDesc = descMeta?.getAttribute('content') ?? null
 
     if (description) {
-      if (!meta) {
-        meta = document.createElement('meta')
-        meta.setAttribute('name', 'description')
-        document.head.appendChild(meta)
+      if (!descMeta) {
+        descMeta = document.createElement('meta')
+        descMeta.setAttribute('name', 'description')
+        document.head.appendChild(descMeta)
       }
-      meta.setAttribute('content', description)
+      descMeta.setAttribute('content', description)
+    }
+
+    let robotsMeta = document.querySelector('meta[name="robots"]')
+    const prevRobots = robotsMeta?.getAttribute('content') ?? null
+    const createdRobots = Boolean(robots && !robotsMeta)
+
+    if (robots) {
+      if (!robotsMeta) {
+        robotsMeta = document.createElement('meta')
+        robotsMeta.setAttribute('name', 'robots')
+        document.head.appendChild(robotsMeta)
+      }
+      robotsMeta.setAttribute('content', robots)
     }
 
     return () => {
       document.title = prevTitle
-      if (prevDesc !== null && meta) meta.setAttribute('content', prevDesc)
+      if (prevDesc !== null && descMeta) descMeta.setAttribute('content', prevDesc)
+      if (robotsMeta) {
+        if (prevRobots !== null) robotsMeta.setAttribute('content', prevRobots)
+        else if (createdRobots) robotsMeta.remove()
+      }
     }
-  }, [title, description])
+  }, [title, description, robots])
 }

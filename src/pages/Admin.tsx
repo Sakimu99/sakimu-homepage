@@ -29,6 +29,7 @@ import {
   type AdminOrder,
   type AdminStats,
 } from '@/lib/pay'
+import { usePageMeta } from '@/hooks/usePageMeta'
 
 const TOKEN_KEY = 'sakimu.admin.token'
 
@@ -68,6 +69,11 @@ function todayString() {
 }
 
 export default function Admin() {
+  usePageMeta({
+    title: '定金订单后台 · 咲梦信息科技工作室',
+    robots: 'noindex, nofollow',
+  })
+
   const [token, setToken] = useState(() => sessionStorage.getItem(TOKEN_KEY) ?? '')
   const [tokenInput, setTokenInput] = useState('')
   const [orders, setOrders] = useState<AdminOrder[]>([])

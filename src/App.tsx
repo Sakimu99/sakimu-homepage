@@ -1,13 +1,27 @@
-import { useEffect } from 'react'
+import { Suspense, lazy, useEffect } from 'react'
 import { Routes, Route, useLocation } from 'react-router'
 import Home from './pages/Home'
-import DepositResult from './pages/DepositResult'
-import Admin from './pages/Admin'
-import Contact from './pages/Contact'
-import Services from './pages/Services'
-import Cases from './pages/Cases'
-import Legal from './pages/Legal'
-import Pay from './pages/Pay'
+
+// 首页保持同步加载以保证首屏 LCP；其余次级页面与管理后台按路由懒加载，减小首屏 JS 体积
+const DepositResult = lazy(() => import('./pages/DepositResult'))
+const Admin = lazy(() => import('./pages/Admin'))
+const Contact = lazy(() => import('./pages/Contact'))
+const Services = lazy(() => import('./pages/Services'))
+const Cases = lazy(() => import('./pages/Cases'))
+const Legal = lazy(() => import('./pages/Legal'))
+const Pay = lazy(() => import('./pages/Pay'))
+
+function RouteFallback() {
+  return (
+    <div
+      className="flex min-h-screen items-center justify-center bg-[#fffafc] text-sm text-[#8b8fd0]"
+      role="status"
+      aria-live="polite"
+    >
+      页面加载中…
+    </div>
+  )
+}
 
 /** 路由切换时把带 hash 的跳转（如 /#deposit）真正滚动到目标区块 */
 function HashScroll() {
@@ -29,17 +43,19 @@ export default function App() {
   return (
     <>
       <HashScroll />
-      <Routes>
-        <Route path="/" element={<Home />} />
-        <Route path="/contact" element={<Contact />} />
-        <Route path="/services" element={<Services />} />
-        <Route path="/cases" element={<Cases />} />
-        <Route path="/legal/:kind" element={<Legal />} />
-        <Route path="/pay" element={<Pay />} />
-        <Route path="/deposit/result" element={<DepositResult />} />
-        <Route path="/deposit/admin" element={<Admin />} />
-        <Route path="*" element={<Home />} />
-      </Routes>
+      <Suspense fallback={<RouteFallback />}>
+        <Routes>
+          <Route path="/" element={<Home />} />
+          <Route path="/contact" element={<Contact />} />
+          <Route path="/services" element={<Services />} />
+          <Route path="/cases" element={<Cases />} />
+          <Route path="/legal/:kind" element={<Legal />} />
+          <Route path="/pay" element={<Pay />} />
+          <Route path="/deposit/result" element={<DepositResult />} />
+          <Route path="/deposit/admin" element={<Admin />} />
+          <Route path="*" element={<Home />} />
+        </Routes>
+      </Suspense>
     </>
   )
 }

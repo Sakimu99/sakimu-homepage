@@ -15,6 +15,7 @@ import {
   XCircle,
 } from 'lucide-react'
 import { fetchDepositOrder, syncDepositOrder, type DepositOrder } from '@/lib/pay'
+import { usePageMeta } from '@/hooks/usePageMeta'
 
 const POLL_INTERVAL = 2500
 const MAX_POLLS = 48
@@ -36,6 +37,11 @@ function formatTime(iso: string | null) {
 }
 
 export default function DepositResult() {
+  usePageMeta({
+    title: '定金支付结果 · 咲梦信息科技工作室',
+    robots: 'noindex, nofollow',
+  })
+
   const [params] = useSearchParams()
   const outTradeNo = params.get('out_trade_no') ?? ''
 

@@ -1,0 +1,7 @@
+User-agent: *
+Allow: /
+Disallow: /api/
+Disallow: /deposit/admin
+Disallow: /deposit/result
+
+Sitemap: https://sakimu.cn/sitemap.xml
