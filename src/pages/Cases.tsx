@@ -78,7 +78,7 @@ export default function Cases() {
                       <a
                         href={item.link.href}
                         target="_blank"
-                        rel="noreferrer"
+                        rel="noopener noreferrer"
                         className="inline-flex items-center gap-1.5 text-xs font-bold text-[#e2548f] hover:underline"
                       >
                         {item.link.label}

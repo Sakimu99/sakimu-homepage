@@ -230,6 +230,7 @@ export default function Admin() {
           <>
             <div className="mt-8 flex flex-wrap items-center gap-3">
               <select
+                aria-label="按订单状态筛选"
                 value={status}
                 onChange={(event) => setStatus(event.target.value)}
                 className="rounded-2xl border border-pink-100 bg-white px-4 py-2.5 text-sm text-[#2e3060] outline-none focus:border-[#f27dab]"
@@ -254,6 +255,7 @@ export default function Admin() {
               <div className="ml-auto flex flex-wrap items-center gap-2">
                 <input
                   type="date"
+                  aria-label="对账单日期"
                   value={billDate}
                   onChange={(event) => setBillDate(event.target.value)}
                   className="rounded-2xl border border-pink-100 bg-white px-3 py-2.5 text-sm text-[#2e3060] outline-none focus:border-[#f27dab]"
@@ -313,7 +315,7 @@ export default function Admin() {
                 <a
                   href={billUrl}
                   target="_blank"
-                  rel="noreferrer"
+                  rel="noopener noreferrer"
                   className="font-semibold text-[#1677FF] break-all hover:underline"
                 >
                   {billUrl}

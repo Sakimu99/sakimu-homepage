@@ -126,8 +126,11 @@ export default function Footer() {
           <div className="flex flex-col items-center justify-between gap-6 md:flex-row">
             <div className="flex items-center gap-3">
               <img
-                src="/assets/logo-transparent.webp"
+                src="/assets/logo-mark.webp"
                 alt="咲梦 Logo"
+                width={40}
+                height={40}
+                decoding="async"
                 className="h-10 w-10 rounded-full bg-white/90 object-cover p-0.5"
               />
               <div>
@@ -136,7 +139,7 @@ export default function Footer() {
               </div>
             </div>
 
-            <nav className="flex flex-wrap justify-center gap-x-6 gap-y-2 text-xs text-white/60">
+            <nav aria-label="页脚导航" className="flex flex-wrap justify-center gap-x-6 gap-y-2 text-xs text-white/60">
               {NAV.map((l) =>
                 isHome ? (
                   <a key={l.hash} href={l.hash} className="transition-colors hover:text-[#f9b8d2]">
@@ -161,7 +164,7 @@ export default function Footer() {
             <a
               href="https://beian.miit.gov.cn/"
               target="_blank"
-              rel="noreferrer"
+              rel="noopener noreferrer"
               className="transition-colors hover:text-white/60"
             >
               皖ICP备2026022746号-1
@@ -169,7 +172,7 @@ export default function Footer() {
             <a
               href="http://www.beian.gov.cn/portal/registerSystemInfo?recordcode=34012102000965"
               target="_blank"
-              rel="noreferrer"
+              rel="noopener noreferrer"
               className="inline-flex items-center gap-1.5 transition-colors hover:text-white/60"
             >
               <svg

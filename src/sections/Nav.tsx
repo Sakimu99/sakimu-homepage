@@ -15,9 +15,12 @@ const NAV_ITEMS: NavItem[] = [
 
 export default function Nav() {
   const [scrolled, setScrolled] = useState(false)
-  const [open, setOpen] = useState(false)
+  const [openPath, setOpenPath] = useState<string | null>(null)
   const { pathname } = useLocation()
   const isHome = pathname === '/'
+  const open = openPath === pathname
+  const closeMenu = () => setOpenPath(null)
+  const toggleMenu = () => setOpenPath((prev) => (prev === pathname ? null : pathname))
 
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 24)
@@ -27,14 +30,22 @@ export default function Nav() {
   }, [])
 
   useEffect(() => {
-    setOpen(false)
-  }, [pathname])
+    if (!open) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setOpenPath(null)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [open])
 
   const logo = (
     <>
       <img
-        src="/assets/logo-transparent.webp"
+        src="/assets/logo-mark.webp"
         alt="咲梦 Logo"
+        width={36}
+        height={36}
+        decoding="async"
         className="h-9 w-9 rounded-full object-cover ring-2 ring-pink-200"
       />
       <span className="text-lg font-bold tracking-wide text-[#2e3060]">
@@ -51,6 +62,7 @@ export default function Nav() {
     >
       <div className="mx-auto max-w-6xl px-4">
         <nav
+          aria-label="主导航"
           className={`flex items-center justify-between rounded-full px-4 py-2.5 transition-all duration-300 ${
             scrolled
               ? 'bg-white/85 shadow-lg shadow-pink-100/60 backdrop-blur-xl'
@@ -93,23 +105,29 @@ export default function Nav() {
           </div>
 
           <button
+            type="button"
             className="rounded-full p-2 text-[#4b4e9b] md:hidden"
-            onClick={() => setOpen(!open)}
-            aria-label="菜单"
+            onClick={toggleMenu}
+            aria-label={open ? '关闭菜单' : '打开菜单'}
+            aria-expanded={open}
+            aria-controls="mobile-nav-menu"
           >
             {open ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
           </button>
         </nav>
 
         {open && (
-          <div className="mt-2 rounded-3xl bg-white/95 p-3 shadow-xl shadow-pink-100 backdrop-blur-xl md:hidden">
+          <div
+            id="mobile-nav-menu"
+            className="mt-2 rounded-3xl bg-white/95 p-3 shadow-xl shadow-pink-100 backdrop-blur-xl md:hidden"
+          >
             {NAV_ITEMS.map((item) => {
               const active = item.match(pathname)
               return (
                 <Link
                   key={item.to}
                   to={item.to}
-                  onClick={() => setOpen(false)}
+                  onClick={closeMenu}
                   className={`block rounded-2xl px-4 py-3 text-sm font-medium hover:bg-pink-50 ${
                     active ? 'text-[#e2548f]' : 'text-[#4b4e9b]'
                   }`}
@@ -120,7 +138,7 @@ export default function Nav() {
             })}
             <Link
               to="/#deposit"
-              onClick={() => setOpen(false)}
+              onClick={closeMenu}
               className="mt-1 block rounded-2xl bg-gradient-to-r from-[#f27dab] to-[#8b5fbf] px-4 py-3 text-center text-sm font-bold text-white"
             >
               付 ¥5 定金锁档期

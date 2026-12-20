@@ -13,16 +13,21 @@ export default function Home() {
   useReveal()
 
   return (
-    <main className="min-h-screen">
+    <div className="min-h-screen">
+      <a href="#main-content" className="skip-link">
+        跳到主要内容
+      </a>
       <Nav />
-      <Hero />
-      <Services />
-      <Process />
-      <Deposit />
-      <About />
-      <Faq />
+      <main id="main-content">
+        <Hero />
+        <Services />
+        <Process />
+        <Deposit />
+        <About />
+        <Faq />
+      </main>
       <Footer />
       <BackToTop />
-    </main>
+    </div>
   )
 }

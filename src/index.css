@@ -44,6 +44,28 @@
     background: #f27dab;
     color: #fff;
   }
+  :where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
+    outline: 2px solid var(--sakura-deep);
+    outline-offset: 2px;
+  }
+}
+
+.skip-link {
+  position: fixed;
+  top: 0.75rem;
+  left: 0.75rem;
+  z-index: 100;
+  padding: 0.5rem 1rem;
+  border-radius: 9999px;
+  background: #2e3060;
+  color: #fff;
+  font-size: 0.875rem;
+  font-weight: 700;
+  transform: translateY(-200%);
+  transition: transform 0.15s ease;
+}
+.skip-link:focus {
+  transform: translateY(0);
 }
 
 /* ---------- Sakimu theme tokens ---------- */
@@ -126,7 +148,10 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .animate-floaty, .animate-blob, .animate-marquee, .animate-spin-slower, .petal {
+  html {
+    scroll-behavior: auto;
+  }
+  .animate-floaty, .animate-blob, .animate-marquee, .animate-spin-slower, .animate-pulse-glow, .petal {
     animation: none !important;
   }
   .reveal { opacity: 1; transform: none; transition: none; }

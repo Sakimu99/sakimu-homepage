@@ -14,14 +14,10 @@ import {
   Wallet,
   Zap,
 } from 'lucide-react'
-import Nav from '@/sections/Nav'
-import Footer from '@/sections/Footer'
-import BackToTop from '@/components/BackToTop'
-import { useReveal } from '@/hooks/useReveal'
+import PageShell from '@/components/PageShell'
 import { usePageMeta } from '@/hooks/usePageMeta'
 import { fetchDepositConfig } from '@/lib/pay'
-import { FAQS } from '@/sections/Faq'
-import { STEPS } from '@/sections/Process'
+import { FAQS, STEPS } from '@/data/home'
 
 const EMAIL = 'Sakimu99@qq.com'
 
@@ -33,7 +29,6 @@ const MATERIALS = [
 ]
 
 export default function Contact() {
-  useReveal()
   usePageMeta({
     title: '联系我们 · 咲梦信息科技工作室',
     description:
@@ -64,9 +59,7 @@ export default function Contact() {
   }
 
   return (
-    <main className="min-h-screen bg-[#fff7fa]">
-      <Nav />
-
+    <PageShell>
       {/* 头部 */}
       <section className="relative overflow-hidden pt-32 pb-16 sm:pt-40 sm:pb-20">
         <div className="animate-blob absolute -left-32 top-10 h-80 w-80 rounded-full bg-pink-200/40 blur-3xl" />
@@ -277,9 +270,6 @@ export default function Contact() {
           </div>
         </div>
       </section>
-
-      <Footer />
-      <BackToTop />
-    </main>
+    </PageShell>
   )
 }

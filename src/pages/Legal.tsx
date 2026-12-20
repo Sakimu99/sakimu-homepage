@@ -82,14 +82,14 @@ export default function Legal() {
                   <a href={`mailto:${COMPANY.email}`} className="hover:underline">{COMPANY.email}</a>
                 </p>
                 <p>
-                  <a href="https://beian.miit.gov.cn/" target="_blank" rel="noreferrer" className="hover:underline">
+                  <a href="https://beian.miit.gov.cn/" target="_blank" rel="noopener noreferrer" className="hover:underline">
                     {COMPANY.icp}
                   </a>
                   <span className="mx-2 text-[#d8d9ea]">|</span>
                   <a
                     href="http://www.beian.gov.cn/portal/registerSystemInfo?recordcode=34012102000965"
                     target="_blank"
-                    rel="noreferrer"
+                    rel="noopener noreferrer"
                     className="hover:underline"
                   >
                     {COMPANY.police}

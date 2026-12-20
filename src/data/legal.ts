@@ -78,7 +78,7 @@ export const LEGAL_DOCS: Record<LegalKind, LegalDoc> = {
       },
       {
         heading: '八、联系方式',
-        paragraphs: [`邮箱：${COMPANY.email}　站点：${COMPANY.site}`],
+        paragraphs: [`邮箱：${COMPANY.email} · 站点：${COMPANY.site}`],
       },
     ],
   },

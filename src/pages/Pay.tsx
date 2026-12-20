@@ -40,48 +40,50 @@ function formatTime(iso: string | null) {
   }).format(date)
 }
 
+function readStoredPay(outTradeNo: string): AlipayPayRequest | null {
+  if (!outTradeNo) return null
+  try {
+    const raw = sessionStorage.getItem(PAY_KEY(outTradeNo))
+    return raw ? (JSON.parse(raw) as AlipayPayRequest) : null
+  } catch {
+    return null
+  }
+}
+
 export default function Pay() {
   const [params] = useSearchParams()
   const outTradeNo = params.get('no') ?? ''
 
   const [order, setOrder] = useState<DepositOrder | null>(null)
-  const [pay, setPay] = useState<AlipayPayRequest | null>(null)
   const [loading, setLoading] = useState(Boolean(outTradeNo))
-  const [error, setError] = useState('')
+  const [fetchError, setFetchError] = useState('')
   const [agreed, setAgreed] = useState(true)
+
+  const pay = useMemo(() => readStoredPay(outTradeNo), [outTradeNo])
+  const error = !outTradeNo ? '缺少订单号，请回到首页重新下单' : fetchError
 
   usePageMeta({
     title: '订单支付 · 咲梦信息科技工作室',
     description: `支付项目预定定金（¥${order?.amount ?? '5.00'}），由支付宝收银台完成付款，收款方 ${COMPANY.fullName}。`,
+    robots: 'noindex, nofollow',
   })
 
   const isPaid = order?.status === 'PAID' || order?.status === 'PARTIALLY_REFUNDED'
 
   useEffect(() => {
-    if (!outTradeNo) {
-      setLoading(false)
-      setError('缺少订单号，请回到首页重新下单')
-      return
-    }
+    if (!outTradeNo) return
 
     let alive = true
-    // 支付参数由下单页面写入 sessionStorage，只对本次订单有效
-    try {
-      const raw = sessionStorage.getItem(PAY_KEY(outTradeNo))
-      if (raw) setPay(JSON.parse(raw) as AlipayPayRequest)
-    } catch {
-      /* ignore */
-    }
-
     fetchDepositOrder(outTradeNo)
       .then(({ order: next }) => {
         if (!alive) return
         setOrder(next)
+        setFetchError('')
         setLoading(false)
       })
       .catch((err) => {
         if (!alive) return
-        setError(err instanceof Error ? err.message : '订单加载失败')
+        setFetchError(err instanceof Error ? err.message : '订单加载失败')
         setLoading(false)
       })
 
@@ -94,11 +96,11 @@ export default function Pay() {
 
   function goPay() {
     if (!pay) {
-      setError('支付信息已过期，请回到首页重新下单')
+      setFetchError('支付信息已过期，请回到首页重新下单')
       return
     }
     if (!agreed) {
-      setError('请先阅读并同意服务条款与退款政策')
+      setFetchError('请先阅读并同意服务条款与退款政策')
       return
     }
     submitAlipayForm(pay)

@@ -78,6 +78,10 @@ export default function Hero() {
           <img
             src="/assets/logo-transparent.webp"
             alt="咲梦信息科技工作室 Logo"
+            width={800}
+            height={800}
+            fetchPriority="high"
+            decoding="async"
             className="animate-floaty relative mx-auto w-64 drop-shadow-2xl sm:w-80 md:w-[24rem]"
           />
         </div>

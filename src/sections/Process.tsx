@@ -1,19 +1,4 @@
-import { MessagesSquare, PenTool, Code2, BadgeCheck, CloudUpload } from 'lucide-react'
-import type { LucideIcon } from 'lucide-react'
-
-type Step = {
-  icon: LucideIcon
-  title: string
-  desc: string
-}
-
-export const STEPS: Step[] = [
-  { icon: MessagesSquare, title: '需求沟通', desc: '聊聊你的想法，我们帮你把它翻译成清晰的产品需求。' },
-  { icon: PenTool, title: '方案设计', desc: '输出原型与 UI 设计稿，确认每一分钱的去向。' },
-  { icon: Code2, title: '敏捷开发', desc: '小步快跑、阶段可见，随时能看到产品在长大。' },
-  { icon: BadgeCheck, title: '测试验收', desc: '多轮测试打磨细节，交付一个拿得出手的成品。' },
-  { icon: CloudUpload, title: '部署运维', desc: '上线部署 + 长期维护，产品上线不是终点。' },
-]
+import { STEPS } from '@/data/home'
 
 export default function Process() {
   return (

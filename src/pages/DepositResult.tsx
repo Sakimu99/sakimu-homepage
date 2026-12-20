@@ -178,8 +178,11 @@ export default function DepositResult() {
         <div className="mt-8 rounded-[2rem] border border-pink-100 bg-white p-8 shadow-2xl shadow-pink-100/60 md:p-10">
           <div className="flex items-center gap-2.5">
             <img
-              src="/assets/logo-transparent.webp"
+              src="/assets/logo-mark.webp"
               alt="咲梦 Logo"
+              width={36}
+              height={36}
+              decoding="async"
               className="h-9 w-9 rounded-full object-cover ring-2 ring-pink-200"
             />
             <div>

@@ -217,7 +217,7 @@ export default function Services() {
               </div>
               <div className="flex items-start gap-2">
                 <BadgeCheck className="mt-0.5 h-4 w-4 shrink-0 text-[#e2548f]" />
-                <a href="https://beian.miit.gov.cn/" target="_blank" rel="noreferrer" className="hover:underline">
+                <a href="https://beian.miit.gov.cn/" target="_blank" rel="noopener noreferrer" className="hover:underline">
                   {COMPANY.icp}
                 </a>
               </div>
