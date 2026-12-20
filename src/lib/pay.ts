@@ -74,15 +74,54 @@ export class PayApiError extends Error {
   }
 }
 
+const REQUEST_TIMEOUT_MS = 15_000
+
+function isAllowedAlipayGateway(gateway: string): boolean {
+  try {
+    const parsed = new URL(gateway)
+    if (parsed.protocol !== 'https:') return false
+    const host = parsed.hostname.toLowerCase()
+    return (
+      host === 'openapi.alipay.com' ||
+      host.endsWith('.alipay.com') ||
+      host === 'openapi-sandbox.dl.alipaydev.com' ||
+      host.endsWith('.alipaydev.com')
+    )
+  } catch {
+    return false
+  }
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const controller = new AbortController()
+  const externalSignal = init?.signal
+  const onExternalAbort = () => controller.abort(externalSignal?.reason)
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      throw new DOMException('Request aborted', 'AbortError')
+    }
+    externalSignal.addEventListener('abort', onExternalAbort, { once: true })
+  }
+  const timer = window.setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS)
+
   let response: Response
   try {
     response = await fetch(path, {
       ...init,
+      signal: controller.signal,
       headers: { 'content-type': 'application/json', ...(init?.headers ?? {}) },
     })
-  } catch {
+  } catch (err) {
+    if (externalSignal?.aborted) {
+      throw err instanceof Error ? err : new DOMException('Request aborted', 'AbortError')
+    }
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      throw new PayApiError('请求超时，请检查网络后重试', 'TIMEOUT')
+    }
     throw new PayApiError('支付服务暂时连不上，请稍后再试或直接邮件联系', 'NETWORK_ERROR')
+  } finally {
+    window.clearTimeout(timer)
+    externalSignal?.removeEventListener('abort', onExternalAbort)
   }
 
   const text = await response.text()
@@ -140,16 +179,17 @@ export function createDepositOrder(input: DepositInput) {
   })
 }
 
-export function fetchDepositOrder(outTradeNo: string) {
+export function fetchDepositOrder(outTradeNo: string, options?: { signal?: AbortSignal }) {
   return request<{ ok: boolean; order: DepositOrder }>(
     `/api/deposit/orders/${encodeURIComponent(outTradeNo)}`,
+    options?.signal ? { signal: options.signal } : undefined,
   )
 }
 
-export function syncDepositOrder(outTradeNo: string) {
+export function syncDepositOrder(outTradeNo: string, options?: { signal?: AbortSignal }) {
   return request<{ ok: boolean; order: DepositOrder }>(
     `/api/deposit/orders/${encodeURIComponent(outTradeNo)}/sync`,
-    { method: 'POST' },
+    { method: 'POST', ...(options?.signal ? { signal: options.signal } : {}) },
   )
 }
 
@@ -158,6 +198,9 @@ export function syncDepositOrder(outTradeNo: string) {
  * 浏览器随即跳转到支付宝收银台。
  */
 export function submitAlipayForm(pay: AlipayPayRequest) {
+  if (!isAllowedAlipayGateway(pay.gateway)) {
+    throw new PayApiError('收银台跳转地址异常，请刷新页面重新下单', 'INVALID_GATEWAY')
+  }
   const form = document.createElement('form')
   form.method = 'POST'
   form.action = pay.gateway
@@ -174,23 +217,25 @@ export function submitAlipayForm(pay: AlipayPayRequest) {
 
   document.body.appendChild(form)
   form.submit()
+  window.setTimeout(() => form.remove(), 0)
 }
 
 /* ----------------------------- 运营后台 ----------------------------- */
 
-function adminInit(token: string, method = 'GET', body?: unknown): RequestInit {
+function adminInit(token: string, method = 'GET', body?: unknown, signal?: AbortSignal): RequestInit {
   return {
     method,
     headers: { 'x-admin-token': token },
     body: body === undefined ? undefined : JSON.stringify(body),
+    ...(signal ? { signal } : {}),
   }
 }
 
-export function fetchAdminOrders(token: string, status?: string) {
+export function fetchAdminOrders(token: string, status?: string, options?: { signal?: AbortSignal }) {
   const query = status ? `?status=${encodeURIComponent(status)}` : ''
   return request<{ ok: boolean; orders: AdminOrder[]; stats: AdminStats }>(
     `/api/admin/orders${query}`,
-    adminInit(token),
+    adminInit(token, 'GET', undefined, options?.signal),
   )
 }
 

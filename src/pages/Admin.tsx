@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { Link } from 'react-router'
 import {
@@ -32,6 +32,31 @@ import {
 import { usePageMeta } from '@/hooks/usePageMeta'
 
 const TOKEN_KEY = 'sakimu.admin.token'
+
+function readStoredToken(): string {
+  try {
+    return sessionStorage.getItem(TOKEN_KEY) ?? ''
+  } catch {
+    return ''
+  }
+}
+
+function writeStoredToken(value: string) {
+  try {
+    if (value) sessionStorage.setItem(TOKEN_KEY, value)
+    else sessionStorage.removeItem(TOKEN_KEY)
+  } catch {
+    /* 隐私模式或禁用了存储时降级为仅内存持有 */
+  }
+}
+
+function isSafeHttpsUrl(raw: string): boolean {
+  try {
+    return new URL(raw).protocol === 'https:'
+  } catch {
+    return false
+  }
+}
 
 const STATUS_OPTIONS = [
   { value: '', label: '全部订单' },
@@ -74,7 +99,7 @@ export default function Admin() {
     robots: 'noindex, nofollow',
   })
 
-  const [token, setToken] = useState(() => sessionStorage.getItem(TOKEN_KEY) ?? '')
+  const [token, setToken] = useState(readStoredToken)
   const [tokenInput, setTokenInput] = useState('')
   const [orders, setOrders] = useState<AdminOrder[]>([])
   const [stats, setStats] = useState<AdminStats | null>(null)
@@ -83,6 +108,8 @@ export default function Admin() {
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState('')
+  const busyRef = useRef(false)
+  const loadControllerRef = useRef<AbortController | null>(null)
   const [billDate, setBillDate] = useState(todayString)
   const [billUrl, setBillUrl] = useState('')
   const [refundTarget, setRefundTarget] = useState<AdminOrder | null>(null)
@@ -91,22 +118,30 @@ export default function Admin() {
 
   const load = useCallback(
     async (activeToken: string, activeStatus: string) => {
+      loadControllerRef.current?.abort()
+      const controller = new AbortController()
+      loadControllerRef.current = controller
+
       setLoading(true)
       setError('')
       try {
-        const data = await fetchAdminOrders(activeToken, activeStatus || undefined)
+        const data = await fetchAdminOrders(activeToken, activeStatus || undefined, {
+          signal: controller.signal,
+        })
+        if (controller.signal.aborted) return
         setOrders(data.orders)
         setStats(data.stats)
       } catch (err) {
+        if (controller.signal.aborted) return
         if (err instanceof PayApiError && err.code === 'UNAUTHORIZED') {
-          sessionStorage.removeItem(TOKEN_KEY)
+          writeStoredToken('')
           setToken('')
           setError('后台口令已失效，请重新输入')
         } else {
           setError(err instanceof Error ? err.message : '读取订单失败')
         }
       } finally {
-        setLoading(false)
+        if (!controller.signal.aborted) setLoading(false)
       }
     },
     [],
@@ -114,6 +149,9 @@ export default function Admin() {
 
   useEffect(() => {
     if (token) void load(token, status)
+    return () => {
+      loadControllerRef.current?.abort()
+    }
   }, [token, status, load])
 
   function handleLogin(event: FormEvent<HTMLFormElement>) {
@@ -123,20 +161,26 @@ export default function Admin() {
       setError('请输入后台口令')
       return
     }
-    sessionStorage.setItem(TOKEN_KEY, value)
+    writeStoredToken(value)
     setToken(value)
+    setTokenInput('')
     setError('')
   }
 
   function handleLogout() {
-    sessionStorage.removeItem(TOKEN_KEY)
+    loadControllerRef.current?.abort()
+    writeStoredToken('')
     setToken('')
     setOrders([])
     setStats(null)
     setBillUrl('')
+    setNotice('')
+    setError('')
   }
 
   async function run(key: string, action: () => Promise<unknown>, successText: string) {
+    if (busyRef.current) return
+    busyRef.current = true
     setBusy(key)
     setError('')
     setNotice('')
@@ -147,6 +191,7 @@ export default function Admin() {
     } catch (err) {
       setError(err instanceof Error ? err.message : '操作失败')
     } finally {
+      busyRef.current = false
       setBusy('')
     }
   }
@@ -166,16 +211,22 @@ export default function Admin() {
   }
 
   async function handleBill() {
+    if (busyRef.current) return
+    busyRef.current = true
     setBusy('bill')
     setError('')
     setBillUrl('')
     try {
       const data = await fetchBillUrl(token, billDate)
+      if (!isSafeHttpsUrl(data.bill_download_url)) {
+        throw new Error('账单下载地址协议异常')
+      }
       setBillUrl(data.bill_download_url)
       setNotice('账单地址已获取，可点击下载')
     } catch (err) {
       setError(err instanceof Error ? err.message : '获取账单失败')
     } finally {
+      busyRef.current = false
       setBusy('')
     }
   }
@@ -225,6 +276,11 @@ export default function Admin() {
               <Search className="h-4 w-4" />
               进入后台
             </button>
+            {error && (
+              <div role="alert" className="mt-4 rounded-2xl bg-red-50 px-4 py-3 text-xs text-red-600">
+                {error}
+              </div>
+            )}
           </form>
         ) : (
           <>
@@ -303,10 +359,12 @@ export default function Admin() {
             )}
 
             {error && (
-              <div className="mt-4 rounded-2xl bg-red-50 px-4 py-3 text-xs text-red-600">{error}</div>
+              <div role="alert" className="mt-4 rounded-2xl bg-red-50 px-4 py-3 text-xs text-red-600">
+                {error}
+              </div>
             )}
             {notice && (
-              <div className="mt-4 rounded-2xl bg-emerald-50 px-4 py-3 text-xs text-emerald-700">
+              <div role="status" aria-live="polite" className="mt-4 rounded-2xl bg-emerald-50 px-4 py-3 text-xs text-emerald-700">
                 {notice}
               </div>
             )}

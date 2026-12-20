@@ -17,8 +17,16 @@ import {
 import { fetchDepositOrder, syncDepositOrder, type DepositOrder } from '@/lib/pay'
 import { usePageMeta } from '@/hooks/usePageMeta'
 
-const POLL_INTERVAL = 2500
+const POLL_BASE_MS = 2500
+const POLL_MID_MS = 5000
+const POLL_SLOW_MS = 8000
 const MAX_POLLS = 48
+
+function nextPollDelay(tries: number): number {
+  if (tries <= 12) return POLL_BASE_MS
+  if (tries <= 24) return POLL_MID_MS
+  return POLL_SLOW_MS
+}
 
 function formatTime(iso: string | null) {
   if (!iso) return '—'
@@ -52,11 +60,13 @@ export default function DepositResult() {
   const [reloadKey, setReloadKey] = useState(0)
   const [copied, setCopied] = useState(false)
   const mounted = useRef(true)
+  const copyTimer = useRef<number | undefined>(undefined)
 
   useEffect(() => {
     mounted.current = true
     return () => {
       mounted.current = false
+      if (copyTimer.current) window.clearTimeout(copyTimer.current)
     }
   }, [])
 
@@ -81,19 +91,24 @@ export default function DepositResult() {
 
   useEffect(() => {
     if (!outTradeNo) {
-      setLoading(false)
       return
     }
 
-    let cancelled = false
+    const controller = new AbortController()
     let timer: number | undefined
     let tries = 0
 
     async function tick() {
+      if (controller.signal.aborted) return
+      // 页面切入后台时暂停轮询，切回前台时由 visibilitychange 立即补查
+      if (document.visibilityState === 'hidden') {
+        setPolling(false)
+        return
+      }
       tries += 1
       try {
-        const { order: next } = await fetchDepositOrder(outTradeNo)
-        if (cancelled) return
+        const { order: next } = await fetchDepositOrder(outTradeNo, { signal: controller.signal })
+        if (controller.signal.aborted) return
         setOrder(next)
         setError('')
         setLoading(false)
@@ -103,7 +118,7 @@ export default function DepositResult() {
           return
         }
       } catch (err) {
-        if (cancelled) return
+        if (controller.signal.aborted) return
         setError(err instanceof Error ? err.message : '查询订单失败')
         setLoading(false)
         setPolling(false)
@@ -112,7 +127,7 @@ export default function DepositResult() {
 
       if (tries < MAX_POLLS) {
         setPolling(true)
-        timer = window.setTimeout(tick, POLL_INTERVAL)
+        timer = window.setTimeout(tick, nextPollDelay(tries))
       } else {
         setPolling(false)
       }
@@ -120,7 +135,7 @@ export default function DepositResult() {
 
     void tick()
     return () => {
-      cancelled = true
+      controller.abort()
       if (timer) window.clearTimeout(timer)
     }
   }, [outTradeNo, reloadKey])
@@ -149,7 +164,10 @@ export default function DepositResult() {
     try {
       await navigator.clipboard.writeText(outTradeNo)
       setCopied(true)
-      window.setTimeout(() => setCopied(false), 1600)
+      if (copyTimer.current) window.clearTimeout(copyTimer.current)
+      copyTimer.current = window.setTimeout(() => {
+        if (mounted.current) setCopied(false)
+      }, 1600)
     } catch {
       setCopied(false)
     }
@@ -251,7 +269,7 @@ export default function DepositResult() {
             )}
 
             {error && (
-              <div className="mt-5 rounded-2xl bg-red-50 px-4 py-3 text-xs leading-relaxed text-red-600">
+              <div role="alert" className="mt-5 rounded-2xl bg-red-50 px-4 py-3 text-xs leading-relaxed text-red-600">
                 {error}
               </div>
             )}
@@ -262,6 +280,7 @@ export default function DepositResult() {
                   <button
                     type="button"
                     onClick={copyOrderNo}
+                    aria-label={copied ? '已复制商户订单号' : '复制商户订单号'}
                     className="inline-flex items-center gap-1.5 font-mono text-xs font-semibold text-[#2e3060] hover:text-[#e2548f]"
                   >
                     {order.out_trade_no}
@@ -369,7 +388,7 @@ function StatusBlock({
         : 'bg-[#f7f4fb] ring-[#efe9f6]'
 
   return (
-    <div className="text-center">
+    <div className="text-center" role="status" aria-live="polite">
       <div className={`mx-auto inline-flex rounded-3xl p-4 ring-8 ${ring}`}>{icon}</div>
       <h1 className="mt-5 text-xl font-black text-[#2e3060] sm:text-2xl">{title}</h1>
       <p className="mx-auto mt-2 max-w-md text-sm leading-relaxed text-[#8b8fd0]">{desc}</p>

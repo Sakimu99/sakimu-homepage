@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
 import type { FormEvent } from 'react'
 import {
@@ -57,6 +57,7 @@ export default function Deposit() {
   const [remark, setRemark] = useState('')
   const [agreed, setAgreed] = useState(false)
   const [submitting, setSubmitting] = useState(false)
+  const submittingRef = useRef(false)
   const [payMethod, setPayMethod] = useState<'page' | 'wap'>('page')
   const [isMobile, setIsMobile] = useState(false)
   const [error, setError] = useState('')
@@ -89,6 +90,7 @@ export default function Deposit() {
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
+    if (submittingRef.current) return
     setError('')
 
     if (!config?.enabled) {
@@ -108,6 +110,7 @@ export default function Deposit() {
       return
     }
 
+    submittingRef.current = true
     setSubmitting(true)
     try {
       const result = await createDepositOrder({
@@ -126,6 +129,7 @@ export default function Deposit() {
       navigate(`/pay?no=${encodeURIComponent(result.order.out_trade_no)}`)
     } catch (err) {
       setError(err instanceof Error ? err.message : '创建订单失败，请稍后再试')
+      submittingRef.current = false
       setSubmitting(false)
     }
   }
@@ -289,7 +293,10 @@ export default function Deposit() {
                 </div>
 
                 {error && (
-                  <div className="flex items-start gap-2 rounded-2xl bg-red-50 px-4 py-3 text-xs leading-relaxed text-red-600">
+                  <div
+                    role="alert"
+                    className="flex items-start gap-2 rounded-2xl bg-red-50 px-4 py-3 text-xs leading-relaxed text-red-600"
+                  >
                     <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
                     <span>{error}</span>
                   </div>
@@ -366,7 +373,11 @@ export default function Deposit() {
       </div>
 
       {submitting && (
-        <div className="fixed inset-0 z-[60] flex flex-col items-center justify-center gap-4 bg-white/80 backdrop-blur-sm">
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed inset-0 z-[60] flex flex-col items-center justify-center gap-4 bg-white/80 backdrop-blur-sm"
+        >
           <Loader2 className="h-10 w-10 animate-spin text-[#1677FF]" />
           <p className="text-sm font-bold text-[#2e3060]">正在前往支付宝收银台…</p>
           <p className="text-xs text-[#8b8fd0]">

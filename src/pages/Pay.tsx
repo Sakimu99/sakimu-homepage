@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router'
 import {
   AlertCircle,
@@ -58,6 +58,8 @@ export default function Pay() {
   const [loading, setLoading] = useState(Boolean(outTradeNo))
   const [fetchError, setFetchError] = useState('')
   const [agreed, setAgreed] = useState(true)
+  const [submitting, setSubmitting] = useState(false)
+  const submittingRef = useRef(false)
 
   const pay = useMemo(() => readStoredPay(outTradeNo), [outTradeNo])
   const error = !outTradeNo ? '缺少订单号，请回到首页重新下单' : fetchError
@@ -73,28 +75,29 @@ export default function Pay() {
   useEffect(() => {
     if (!outTradeNo) return
 
-    let alive = true
-    fetchDepositOrder(outTradeNo)
+    const controller = new AbortController()
+    fetchDepositOrder(outTradeNo, { signal: controller.signal })
       .then(({ order: next }) => {
-        if (!alive) return
+        if (controller.signal.aborted) return
         setOrder(next)
         setFetchError('')
         setLoading(false)
       })
       .catch((err) => {
-        if (!alive) return
+        if (controller.signal.aborted) return
         setFetchError(err instanceof Error ? err.message : '订单加载失败')
         setLoading(false)
       })
 
     return () => {
-      alive = false
+      controller.abort()
     }
   }, [outTradeNo])
 
   const amount = useMemo(() => order?.amount ?? '5.00', [order])
 
   function goPay() {
+    if (submittingRef.current) return
     if (!pay) {
       setFetchError('支付信息已过期，请回到首页重新下单')
       return
@@ -103,7 +106,16 @@ export default function Pay() {
       setFetchError('请先阅读并同意服务条款与退款政策')
       return
     }
-    submitAlipayForm(pay)
+    submittingRef.current = true
+    setSubmitting(true)
+    setFetchError('')
+    try {
+      submitAlipayForm(pay)
+    } catch (err) {
+      submittingRef.current = false
+      setSubmitting(false)
+      setFetchError(err instanceof Error ? err.message : '无法跳转到支付宝收银台，请重新下单')
+    }
   }
 
   return (
@@ -126,7 +138,11 @@ export default function Pay() {
           </p>
 
           {loading && (
-            <div className="mt-8 flex items-center gap-2 rounded-2xl bg-white px-5 py-6 text-sm text-[#8b8fd0]">
+            <div
+              role="status"
+              aria-live="polite"
+              className="mt-8 flex items-center gap-2 rounded-2xl bg-white px-5 py-6 text-sm text-[#8b8fd0]"
+            >
               <Loader2 className="h-4 w-4 animate-spin" />
               正在加载订单…
             </div>
@@ -214,10 +230,20 @@ export default function Pay() {
                   <button
                     type="button"
                     onClick={goPay}
+                    disabled={submitting || !pay || !agreed}
                     className="mt-4 inline-flex w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-[#1677FF] to-[#0E5FD8] px-6 py-4 text-sm font-bold text-white shadow-lg shadow-blue-200 transition-all hover:shadow-xl disabled:cursor-not-allowed disabled:opacity-50"
                   >
-                    <Lock className="h-4 w-4" />
-                    前往支付宝支付 ¥{amount}
+                    {submitting ? (
+                      <>
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                        正在前往支付宝收银台…
+                      </>
+                    ) : (
+                      <>
+                        <Lock className="h-4 w-4" />
+                        前往支付宝支付 ¥{amount}
+                      </>
+                    )}
                   </button>
 
                   <div className="mt-3 flex items-center justify-center gap-3 text-[11px] text-[#b8bad8]">
@@ -239,7 +265,7 @@ export default function Pay() {
           )}
 
           {!loading && !order && (
-            <div className="mt-8 rounded-[1.75rem] border border-amber-200 bg-amber-50 p-6">
+            <div role="alert" className="mt-8 rounded-[1.75rem] border border-amber-200 bg-amber-50 p-6">
               <div className="flex items-start gap-2 text-sm font-bold text-amber-800">
                 <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
                 {error || '订单不存在或已过期'}
@@ -266,7 +292,7 @@ export default function Pay() {
           )}
 
           {error && order && (
-            <div className="mt-4 flex items-start gap-2 rounded-2xl bg-red-50 px-4 py-3 text-xs text-red-600">
+            <div role="alert" className="mt-4 flex items-start gap-2 rounded-2xl bg-red-50 px-4 py-3 text-xs text-red-600">
               <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
               {error}
             </div>
