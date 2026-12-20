@@ -9,10 +9,50 @@
 import { AlipayError } from './errors.js'
 
 const SIGN_HASH = { RSA2: 'SHA-256', RSA: 'SHA-1' }
+export const MAX_GATEWAY_RESPONSE_BYTES = 1024 * 1024
+const FORBIDDEN_PARAM_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
 
 const encoder = new TextEncoder()
 const decoder = new TextDecoder('utf-8')
 const latin1Decoder = new TextDecoder('latin1')
+
+async function readBoundedResponseText(response, maxBytes = MAX_GATEWAY_RESPONSE_BYTES) {
+  const declared = Number(response.headers?.get?.('content-length'))
+  if (Number.isFinite(declared) && declared > maxBytes) {
+    throw new AlipayError('RESPONSE_TOO_LARGE', '支付宝网关响应体超过大小限制')
+  }
+  const reader = response.body?.getReader?.()
+  if (!reader) {
+    const text = await response.text()
+    if (encoder.encode(text).byteLength > maxBytes) {
+      throw new AlipayError('RESPONSE_TOO_LARGE', '支付宝网关响应体超过大小限制')
+    }
+    return text
+  }
+  const chunks = []
+  let total = 0
+  try {
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      total += value.byteLength
+      if (total > maxBytes) {
+        await reader.cancel()
+        throw new AlipayError('RESPONSE_TOO_LARGE', '支付宝网关响应体超过大小限制')
+      }
+      chunks.push(value)
+    }
+  } finally {
+    reader.releaseLock()
+  }
+  const combined = new Uint8Array(total)
+  let offset = 0
+  for (const chunk of chunks) {
+    combined.set(chunk, offset)
+    offset += chunk.byteLength
+  }
+  return decoder.decode(combined)
+}
 
 /* ------------------------------ 编码工具 ------------------------------ */
 
@@ -244,6 +284,7 @@ export async function execute({ cfg, method, bizContent = {}, timeoutMs = 15000,
   try {
     response = await fetchImpl(cfg.gateway, {
       method: 'POST',
+      redirect: 'manual',
       headers: { 'content-type': 'application/x-www-form-urlencoded;charset=utf-8' },
       body: form.toString(),
       signal: AbortSignal.timeout(timeoutMs),
@@ -259,7 +300,7 @@ export async function execute({ cfg, method, bizContent = {}, timeoutMs = 15000,
     throw new AlipayError('HTTP_ERROR', `支付宝网关 HTTP ${response.status}`)
   }
 
-  const text = await response.text()
+  const text = await readBoundedResponseText(response)
   let payload
   try {
     payload = JSON.parse(text)
@@ -325,10 +366,10 @@ export function parseNotifyBody(body, contentType = '') {
     charsetDecoder = decoder
   }
 
-  const params = {}
+  const params = Object.create(null)
   if (declared === 'utf-8' || declared === 'utf8') {
     for (const [key, value] of new URLSearchParams(charsetDecoder.decode(bytes))) {
-      params[key] = value
+      if (!FORBIDDEN_PARAM_KEYS.has(key)) params[key] = value
     }
     return { params, charset: declared }
   }
@@ -340,6 +381,7 @@ export function parseNotifyBody(body, contentType = '') {
     const rawKey = eq === -1 ? pair : pair.slice(0, eq)
     const rawVal = eq === -1 ? '' : pair.slice(eq + 1)
     const key = decodePercentBytes(rawKey, charsetDecoder)
+    if (FORBIDDEN_PARAM_KEYS.has(key)) continue
     const val = decodePercentBytes(rawVal, charsetDecoder)
     params[key] = val
   }

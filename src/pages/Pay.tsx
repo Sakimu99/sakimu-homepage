@@ -18,6 +18,7 @@ import { usePageMeta } from '@/hooks/usePageMeta'
 import { COMPANY } from '@/data/legal'
 import {
   fetchDepositOrder,
+  isValidOrderNo,
   submitAlipayForm,
   type AlipayPayRequest,
   type DepositOrder,
@@ -52,17 +53,36 @@ function readStoredPay(outTradeNo: string): AlipayPayRequest | null {
 
 export default function Pay() {
   const [params] = useSearchParams()
-  const outTradeNo = params.get('no') ?? ''
+  const rawOrderNo = (params.get('no') ?? '').trim()
+  const outTradeNo = isValidOrderNo(rawOrderNo) ? rawOrderNo : ''
+  const invalidOrderParam = Boolean(rawOrderNo) && !outTradeNo
 
-  const [order, setOrder] = useState<DepositOrder | null>(null)
-  const [loading, setLoading] = useState(Boolean(outTradeNo))
-  const [fetchError, setFetchError] = useState('')
+  const [fetchState, setFetchState] = useState<{
+    forOrderNo: string
+    order: DepositOrder | null
+    error: string
+  } | null>(null)
+  const [actionErrorState, setActionErrorState] = useState<{
+    forOrderNo: string
+    message: string
+  } | null>(null)
   const [agreed, setAgreed] = useState(true)
   const [submitting, setSubmitting] = useState(false)
   const submittingRef = useRef(false)
 
+  const matched = outTradeNo && fetchState?.forOrderNo === outTradeNo ? fetchState : null
+  const order = matched?.order ?? null
+  const loading = Boolean(outTradeNo) && !matched
+  const fetchError = matched?.error ?? ''
+  const actionError =
+    outTradeNo && actionErrorState?.forOrderNo === outTradeNo ? actionErrorState.message : ''
+
   const pay = useMemo(() => readStoredPay(outTradeNo), [outTradeNo])
-  const error = !outTradeNo ? '缺少订单号，请回到首页重新下单' : fetchError
+  const error = !rawOrderNo
+    ? '缺少订单号，请回到首页重新下单'
+    : invalidOrderParam
+      ? '订单号格式不正确，请回到首页重新下单'
+      : actionError || fetchError
 
   usePageMeta({
     title: '订单支付 · 咲梦信息科技工作室',
@@ -79,14 +99,16 @@ export default function Pay() {
     fetchDepositOrder(outTradeNo, { signal: controller.signal })
       .then(({ order: next }) => {
         if (controller.signal.aborted) return
-        setOrder(next)
-        setFetchError('')
-        setLoading(false)
+        setFetchState({ forOrderNo: outTradeNo, order: next, error: '' })
+        setActionErrorState(null)
       })
       .catch((err) => {
         if (controller.signal.aborted) return
-        setFetchError(err instanceof Error ? err.message : '订单加载失败')
-        setLoading(false)
+        setFetchState({
+          forOrderNo: outTradeNo,
+          order: null,
+          error: err instanceof Error ? err.message : '订单加载失败',
+        })
       })
 
     return () => {
@@ -99,22 +121,25 @@ export default function Pay() {
   function goPay() {
     if (submittingRef.current) return
     if (!pay) {
-      setFetchError('支付信息已过期，请回到首页重新下单')
+      setActionErrorState({ forOrderNo: outTradeNo, message: '支付信息已过期，请回到首页重新下单' })
       return
     }
     if (!agreed) {
-      setFetchError('请先阅读并同意服务条款与退款政策')
+      setActionErrorState({ forOrderNo: outTradeNo, message: '请先阅读并同意服务条款与退款政策' })
       return
     }
     submittingRef.current = true
     setSubmitting(true)
-    setFetchError('')
+    setActionErrorState(null)
     try {
       submitAlipayForm(pay)
     } catch (err) {
       submittingRef.current = false
       setSubmitting(false)
-      setFetchError(err instanceof Error ? err.message : '无法跳转到支付宝收银台，请重新下单')
+      setActionErrorState({
+        forOrderNo: outTradeNo,
+        message: err instanceof Error ? err.message : '无法跳转到支付宝收银台，请重新下单',
+      })
     }
   }
 

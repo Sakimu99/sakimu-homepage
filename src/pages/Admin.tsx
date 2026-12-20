@@ -110,6 +110,7 @@ export default function Admin() {
   const [busy, setBusy] = useState('')
   const busyRef = useRef(false)
   const loadControllerRef = useRef<AbortController | null>(null)
+  const actionControllerRef = useRef<AbortController | null>(null)
   const [billDate, setBillDate] = useState(todayString)
   const [billUrl, setBillUrl] = useState('')
   const [refundTarget, setRefundTarget] = useState<AdminOrder | null>(null)
@@ -154,6 +155,12 @@ export default function Admin() {
     }
   }, [token, status, load])
 
+  useEffect(() => {
+    return () => {
+      actionControllerRef.current?.abort()
+    }
+  }, [])
+
   function handleLogin(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const value = tokenInput.trim()
@@ -169,6 +176,9 @@ export default function Admin() {
 
   function handleLogout() {
     loadControllerRef.current?.abort()
+    actionControllerRef.current?.abort()
+    busyRef.current = false
+    setBusy('')
     writeStoredToken('')
     setToken('')
     setOrders([])
@@ -178,21 +188,29 @@ export default function Admin() {
     setError('')
   }
 
-  async function run(key: string, action: () => Promise<unknown>, successText: string) {
+  async function run(key: string, action: (signal: AbortSignal) => Promise<unknown>, successText: string) {
     if (busyRef.current) return
     busyRef.current = true
+    actionControllerRef.current?.abort()
+    const controller = new AbortController()
+    actionControllerRef.current = controller
     setBusy(key)
     setError('')
     setNotice('')
     try {
-      await action()
+      await action(controller.signal)
+      if (controller.signal.aborted) return
       setNotice(successText)
       await load(token, status)
     } catch (err) {
+      if (controller.signal.aborted) return
       setError(err instanceof Error ? err.message : '操作失败')
     } finally {
-      busyRef.current = false
-      setBusy('')
+      if (actionControllerRef.current === controller) actionControllerRef.current = null
+      if (!controller.signal.aborted) {
+        busyRef.current = false
+        setBusy('')
+      }
     }
   }
 
@@ -201,8 +219,9 @@ export default function Admin() {
     const target = refundTarget
     await run(
       `refund:${target.out_trade_no}`,
-      async () => {
-        await adminRefundOrder(token, target.out_trade_no, refundAmount.trim(), refundReason.trim())
+      async (signal) => {
+        await adminRefundOrder(token, target.out_trade_no, refundAmount.trim(), refundReason.trim(), { signal })
+        if (signal.aborted) return
         setRefundTarget(null)
         setRefundAmount('')
       },
@@ -213,21 +232,29 @@ export default function Admin() {
   async function handleBill() {
     if (busyRef.current) return
     busyRef.current = true
+    actionControllerRef.current?.abort()
+    const controller = new AbortController()
+    actionControllerRef.current = controller
     setBusy('bill')
     setError('')
     setBillUrl('')
     try {
-      const data = await fetchBillUrl(token, billDate)
+      const data = await fetchBillUrl(token, billDate, 'trade', { signal: controller.signal })
+      if (controller.signal.aborted) return
       if (!isSafeHttpsUrl(data.bill_download_url)) {
         throw new Error('账单下载地址协议异常')
       }
       setBillUrl(data.bill_download_url)
       setNotice('账单地址已获取，可点击下载')
     } catch (err) {
+      if (controller.signal.aborted) return
       setError(err instanceof Error ? err.message : '获取账单失败')
     } finally {
-      busyRef.current = false
-      setBusy('')
+      if (actionControllerRef.current === controller) actionControllerRef.current = null
+      if (!controller.signal.aborted) {
+        busyRef.current = false
+        setBusy('')
+      }
     }
   }
 
@@ -456,7 +483,7 @@ export default function Admin() {
                               onClick={() =>
                                 void run(
                                   `sync:${order.out_trade_no}`,
-                                  () => adminSyncOrder(token, order.out_trade_no),
+                                  (signal) => adminSyncOrder(token, order.out_trade_no, { signal }),
                                   '已向支付宝同步交易状态',
                                 )
                               }
@@ -474,7 +501,7 @@ export default function Admin() {
                                   if (!window.confirm(`确认关闭订单 ${order.out_trade_no}？`)) return
                                   void run(
                                     `close:${order.out_trade_no}`,
-                                    () => adminCloseOrder(token, order.out_trade_no),
+                                    (signal) => adminCloseOrder(token, order.out_trade_no, { signal }),
                                     '交易已关闭',
                                   )
                                 }}

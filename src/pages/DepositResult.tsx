@@ -14,7 +14,7 @@ import {
   Undo2,
   XCircle,
 } from 'lucide-react'
-import { fetchDepositOrder, syncDepositOrder, type DepositOrder } from '@/lib/pay'
+import { fetchDepositOrder, isValidOrderNo, syncDepositOrder, type DepositOrder } from '@/lib/pay'
 import { usePageMeta } from '@/hooks/usePageMeta'
 
 const POLL_BASE_MS = 2500
@@ -51,21 +51,34 @@ export default function DepositResult() {
   })
 
   const [params] = useSearchParams()
-  const outTradeNo = params.get('out_trade_no') ?? ''
+  const rawOrderNo = (params.get('out_trade_no') ?? '').trim()
+  const outTradeNo = isValidOrderNo(rawOrderNo) ? rawOrderNo : ''
+  const invalidOrderParam = Boolean(rawOrderNo) && !outTradeNo
 
-  const [order, setOrder] = useState<DepositOrder | null>(null)
-  const [loading, setLoading] = useState(Boolean(outTradeNo))
-  const [error, setError] = useState('')
-  const [polling, setPolling] = useState(false)
+  const [resultState, setResultState] = useState<{
+    forOrderNo: string
+    order: DepositOrder | null
+    error: string
+  } | null>(null)
+  const [pollingForOrderNo, setPollingForOrderNo] = useState('')
   const [reloadKey, setReloadKey] = useState(0)
   const [copied, setCopied] = useState(false)
   const mounted = useRef(true)
   const copyTimer = useRef<number | undefined>(undefined)
+  const manualControllerRef = useRef<AbortController | null>(null)
+  const manualSyncingRef = useRef(false)
+
+  const matched = outTradeNo && resultState?.forOrderNo === outTradeNo ? resultState : null
+  const order = matched?.order ?? null
+  const error = matched?.error ?? ''
+  const loading = Boolean(outTradeNo) && !matched
+  const polling = Boolean(outTradeNo) && pollingForOrderNo === outTradeNo
 
   useEffect(() => {
     mounted.current = true
     return () => {
       mounted.current = false
+      manualControllerRef.current?.abort()
       if (copyTimer.current) window.clearTimeout(copyTimer.current)
     }
   }, [])
@@ -84,15 +97,14 @@ export default function DepositResult() {
     document.addEventListener('visibilitychange', onVisible)
     window.addEventListener('pageshow', onPageShow)
     return () => {
+      manualControllerRef.current?.abort()
       document.removeEventListener('visibilitychange', onVisible)
       window.removeEventListener('pageshow', onPageShow)
     }
   }, [outTradeNo])
 
   useEffect(() => {
-    if (!outTradeNo) {
-      return
-    }
+    if (!outTradeNo) return
 
     const controller = new AbortController()
     let timer: number | undefined
@@ -102,34 +114,35 @@ export default function DepositResult() {
       if (controller.signal.aborted) return
       // 页面切入后台时暂停轮询，切回前台时由 visibilitychange 立即补查
       if (document.visibilityState === 'hidden') {
-        setPolling(false)
+        setPollingForOrderNo('')
         return
       }
       tries += 1
       try {
         const { order: next } = await fetchDepositOrder(outTradeNo, { signal: controller.signal })
         if (controller.signal.aborted) return
-        setOrder(next)
-        setError('')
-        setLoading(false)
+        setResultState({ forOrderNo: outTradeNo, order: next, error: '' })
 
         if (next.status !== 'PENDING') {
-          setPolling(false)
+          setPollingForOrderNo('')
           return
         }
       } catch (err) {
         if (controller.signal.aborted) return
-        setError(err instanceof Error ? err.message : '查询订单失败')
-        setLoading(false)
-        setPolling(false)
+        setResultState((prev) => ({
+          forOrderNo: outTradeNo,
+          order: prev?.forOrderNo === outTradeNo ? prev.order : null,
+          error: err instanceof Error ? err.message : '查询订单失败',
+        }))
+        setPollingForOrderNo('')
         return
       }
 
       if (tries < MAX_POLLS) {
-        setPolling(true)
+        setPollingForOrderNo(outTradeNo)
         timer = window.setTimeout(tick, nextPollDelay(tries))
       } else {
-        setPolling(false)
+        setPollingForOrderNo('')
       }
     }
 
@@ -141,19 +154,31 @@ export default function DepositResult() {
   }, [outTradeNo, reloadKey])
 
   const handleManualRefresh = useCallback(async () => {
-    if (!outTradeNo) return
-    setPolling(true)
-    setError('')
+    if (!outTradeNo || manualSyncingRef.current) return
+    manualSyncingRef.current = true
+    manualControllerRef.current?.abort()
+    const controller = new AbortController()
+    manualControllerRef.current = controller
+    setPollingForOrderNo(outTradeNo)
+    setResultState((prev) =>
+      prev?.forOrderNo === outTradeNo ? { ...prev, error: '' } : prev,
+    )
     try {
-      const { order: next } = await syncDepositOrder(outTradeNo)
-      if (!mounted.current) return
-      setOrder(next)
+      const { order: next } = await syncDepositOrder(outTradeNo, { signal: controller.signal })
+      if (!mounted.current || controller.signal.aborted) return
+      setResultState({ forOrderNo: outTradeNo, order: next, error: '' })
     } catch (err) {
-      if (!mounted.current) return
-      setError(err instanceof Error ? err.message : '主动查询失败，请稍后重试')
+      if (!mounted.current || controller.signal.aborted) return
+      setResultState((prev) => ({
+        forOrderNo: outTradeNo,
+        order: prev?.forOrderNo === outTradeNo ? prev.order : null,
+        error: err instanceof Error ? err.message : '主动查询失败，请稍后重试',
+      }))
     } finally {
-      if (mounted.current) {
-        setPolling(false)
+      manualSyncingRef.current = false
+      if (manualControllerRef.current === controller) manualControllerRef.current = null
+      if (mounted.current && !controller.signal.aborted) {
+        setPollingForOrderNo('')
         setReloadKey((key) => key + 1)
       }
     }
@@ -213,9 +238,13 @@ export default function DepositResult() {
             {!outTradeNo && (
               <StatusBlock
                 icon={<XCircle className="h-10 w-10 text-[#c9b6c6]" />}
-                title="缺少订单信息"
+                title={invalidOrderParam ? '订单号格式不正确' : '缺少订单信息'}
                 tone="muted"
-                desc="链接里没有带上商户订单号，可能是手动输入了地址。"
+                desc={
+                  invalidOrderParam
+                    ? '链接里的商户订单号格式无效，请检查链接或回到首页重新下单。'
+                    : '链接里没有带上商户订单号，可能是手动输入了地址。'
+                }
               />
             )}
 

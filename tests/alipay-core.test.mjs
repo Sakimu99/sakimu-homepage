@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import crypto from 'node:crypto'
 import { describe, it } from 'node:test'
 import {
+  MAX_GATEWAY_RESPONSE_BYTES,
   buildPayForm,
   execute,
   parseNotifyBody,
@@ -93,6 +94,18 @@ describe('shared/alipay-core.js PEM/Base64 signing, charset parsing & gateway er
     assert.equal(gbkParsed.charset, 'gbk')
     assert.equal(gbkParsed.params.subject, '定金')
     assert.equal(gbkParsed.params.out_trade_no, 'SM_GBK')
+
+    // Prototype-pollution keys (__proto__, constructor, prototype) are stripped in both UTF-8 and GBK
+    const pollutedUtf8 = parseNotifyBody('__proto__=evil&constructor=bad&prototype=nope&out_trade_no=SM_SAFE')
+    assert.equal(Object.getPrototypeOf(pollutedUtf8.params), null)
+    assert.equal(pollutedUtf8.params.__proto__, undefined)
+    assert.equal(pollutedUtf8.params.constructor, undefined)
+    assert.equal(pollutedUtf8.params.out_trade_no, 'SM_SAFE')
+
+    const pollutedGbk = parseNotifyBody('charset=gbk&__proto__=evil&out_trade_no=SM_SAFE_GBK')
+    assert.equal(Object.getPrototypeOf(pollutedGbk.params), null)
+    assert.equal(pollutedGbk.params.__proto__, undefined)
+    assert.equal(pollutedGbk.params.out_trade_no, 'SM_SAFE_GBK')
   })
 
   it('maps HTTP non-2xx, non-JSON, timeout, and Alipay sub_code errors into structured AlipayError', async () => {
@@ -155,6 +168,59 @@ describe('shared/alipay-core.js PEM/Base64 signing, charset parsing & gateway er
             }),
         }),
       (err) => err instanceof AlipayError && err.code === 'TIMEOUT',
+    )
+
+    // redirect: 'manual' is enforced and oversized gateway responses (>1 MiB) are rejected cleanly
+    let observedRedirect = ''
+    await assert.rejects(
+      () =>
+        execute({
+          cfg,
+          method: 'alipay.trade.query',
+          bizContent: { out_trade_no: 'SM1' },
+          fetchImpl: async (_url, init) => {
+            observedRedirect = init.redirect
+            return new Response(null, { status: 302, headers: { location: 'https://evil.example/' } })
+          },
+        }),
+      (err) => err instanceof AlipayError && err.code === 'HTTP_ERROR',
+    )
+    assert.equal(observedRedirect, 'manual')
+
+    await assert.rejects(
+      () =>
+        execute({
+          cfg,
+          method: 'alipay.trade.query',
+          bizContent: { out_trade_no: 'SM1' },
+          fetchImpl: async () =>
+            new Response('x', {
+              status: 200,
+              headers: { 'content-length': String(MAX_GATEWAY_RESPONSE_BYTES + 1) },
+            }),
+        }),
+      (err) => err instanceof AlipayError && err.code === 'RESPONSE_TOO_LARGE',
+    )
+
+    await assert.rejects(
+      () =>
+        execute({
+          cfg,
+          method: 'alipay.trade.query',
+          bizContent: { out_trade_no: 'SM1' },
+          fetchImpl: async () =>
+            new Response(
+              new ReadableStream({
+                start(controller) {
+                  controller.enqueue(new Uint8Array(600 * 1024).fill(97))
+                  controller.enqueue(new Uint8Array(600 * 1024).fill(98))
+                  controller.close()
+                },
+              }),
+              { status: 200 },
+            ),
+        }),
+      (err) => err instanceof AlipayError && err.code === 'RESPONSE_TOO_LARGE',
     )
   })
 })

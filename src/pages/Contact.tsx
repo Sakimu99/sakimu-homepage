@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router'
 import {
   ArrowRight,
@@ -37,14 +37,20 @@ export default function Contact() {
 
   const [amount, setAmount] = useState('5.00')
   const [copied, setCopied] = useState(false)
+  const copyTimerRef = useRef<number | undefined>(undefined)
 
   useEffect(() => {
-    let alive = true
-    fetchDepositConfig().then((cfg) => {
-      if (alive) setAmount(cfg.amount)
-    })
+    const controller = new AbortController()
+    fetchDepositConfig({ signal: controller.signal })
+      .then((cfg) => {
+        if (!controller.signal.aborted) setAmount(cfg.amount)
+      })
+      .catch(() => {
+        /* 卸载取消 */
+      })
     return () => {
-      alive = false
+      controller.abort()
+      if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current)
     }
   }, [])
 
@@ -52,7 +58,8 @@ export default function Contact() {
     try {
       await navigator.clipboard.writeText(EMAIL)
       setCopied(true)
-      window.setTimeout(() => setCopied(false), 1800)
+      if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current)
+      copyTimerRef.current = window.setTimeout(() => setCopied(false), 1800)
     } catch {
       window.location.href = `mailto:${EMAIL}`
     }

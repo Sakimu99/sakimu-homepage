@@ -75,6 +75,18 @@ export class PayApiError extends Error {
 }
 
 const REQUEST_TIMEOUT_MS = 15_000
+const MAX_ORDER_NO_LEN = 128
+
+/** 与后端 validatePathParam / sanitizeOrderIdParam 保持一致的订单号格式校验 */
+export function isValidOrderNo(raw: string): boolean {
+  const trimmed = raw.trim()
+  if (!trimmed || trimmed.length > MAX_ORDER_NO_LEN) return false
+  for (let i = 0; i < trimmed.length; i += 1) {
+    const code = trimmed.charCodeAt(i)
+    if (code <= 0x1f || code === 0x7f) return false
+  }
+  return true
+}
 
 function isAllowedAlipayGateway(gateway: string): boolean {
   try {
@@ -146,9 +158,12 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 const FALLBACK_TYPES = ['网站 / 官网', '小程序', '移动 App', 'AI 应用', '管理系统', '其他']
 
-export async function fetchDepositConfig(): Promise<DepositConfig> {
+export async function fetchDepositConfig(options?: { signal?: AbortSignal }): Promise<DepositConfig> {
   try {
-    const data = await request<DepositConfig & { ok: boolean }>('/api/deposit/config')
+    const data = await request<DepositConfig & { ok: boolean }>(
+      '/api/deposit/config',
+      options?.signal ? { signal: options.signal } : undefined,
+    )
     return {
       enabled: Boolean(data.enabled),
       amount: String(data.amount ?? '5.00'),
@@ -159,6 +174,7 @@ export async function fetchDepositConfig(): Promise<DepositConfig> {
       missing: data.missing ?? [],
     }
   } catch (error) {
+    if (options?.signal?.aborted) throw error
     // 静态托管（无后端）时优雅降级，页面照常展示
     return {
       enabled: false,
@@ -201,13 +217,20 @@ export function submitAlipayForm(pay: AlipayPayRequest) {
   if (!isAllowedAlipayGateway(pay.gateway)) {
     throw new PayApiError('收银台跳转地址异常，请刷新页面重新下单', 'INVALID_GATEWAY')
   }
+  const entries =
+    pay.params && typeof pay.params === 'object' && !Array.isArray(pay.params)
+      ? Object.entries(pay.params).filter(([, v]) => typeof v === 'string')
+      : []
+  if (entries.length === 0) {
+    throw new PayApiError('收银台参数缺失，请回到首页重新下单', 'INVALID_PAY_PARAMS')
+  }
   const form = document.createElement('form')
   form.method = 'POST'
   form.action = pay.gateway
   form.style.display = 'none'
   form.acceptCharset = 'utf-8'
 
-  for (const [name, value] of Object.entries(pay.params)) {
+  for (const [name, value] of entries) {
     const input = document.createElement('input')
     input.type = 'hidden'
     input.name = name
@@ -239,30 +262,36 @@ export function fetchAdminOrders(token: string, status?: string, options?: { sig
   )
 }
 
-export function adminSyncOrder(token: string, outTradeNo: string) {
+export function adminSyncOrder(token: string, outTradeNo: string, options?: { signal?: AbortSignal }) {
   return request<{ ok: boolean; order: DepositOrder }>(
     `/api/admin/orders/${encodeURIComponent(outTradeNo)}/sync`,
-    adminInit(token, 'POST'),
+    adminInit(token, 'POST', undefined, options?.signal),
   )
 }
 
-export function adminCloseOrder(token: string, outTradeNo: string) {
+export function adminCloseOrder(token: string, outTradeNo: string, options?: { signal?: AbortSignal }) {
   return request<{ ok: boolean; order: DepositOrder }>(
     `/api/admin/orders/${encodeURIComponent(outTradeNo)}/close`,
-    adminInit(token, 'POST'),
+    adminInit(token, 'POST', undefined, options?.signal),
   )
 }
 
-export function adminRefundOrder(token: string, outTradeNo: string, amount: string, reason: string) {
+export function adminRefundOrder(
+  token: string,
+  outTradeNo: string,
+  amount: string,
+  reason: string,
+  options?: { signal?: AbortSignal },
+) {
   return request<{ ok: boolean; order: DepositOrder }>(
     `/api/admin/orders/${encodeURIComponent(outTradeNo)}/refund`,
-    adminInit(token, 'POST', { amount, reason }),
+    adminInit(token, 'POST', { amount, reason }, options?.signal),
   )
 }
 
-export function fetchBillUrl(token: string, date: string, type = 'trade') {
+export function fetchBillUrl(token: string, date: string, type = 'trade', options?: { signal?: AbortSignal }) {
   return request<{ ok: boolean; bill_download_url: string }>(
     `/api/admin/bill?type=${encodeURIComponent(type)}&date=${encodeURIComponent(date)}`,
-    adminInit(token),
+    adminInit(token, 'GET', undefined, options?.signal),
   )
 }

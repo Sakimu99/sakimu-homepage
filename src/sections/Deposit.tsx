@@ -71,14 +71,18 @@ export default function Deposit() {
   }, [])
 
   useEffect(() => {
-    let alive = true
-    fetchDepositConfig().then((next) => {
-      if (!alive) return
-      setConfig(next)
-      if (next.projectTypes.length > 0) setType(next.projectTypes[0])
-    })
+    const controller = new AbortController()
+    fetchDepositConfig({ signal: controller.signal })
+      .then((next) => {
+        if (controller.signal.aborted) return
+        setConfig(next)
+        if (next.projectTypes.length > 0) setType(next.projectTypes[0])
+      })
+      .catch(() => {
+        /* 卸载取消 */
+      })
     return () => {
-      alive = false
+      controller.abort()
     }
   }, [])
 

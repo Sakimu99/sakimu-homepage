@@ -183,6 +183,14 @@ async function runWithNodePlaywright(chromium, origin) {
             complete: img.complete,
             natW: img.naturalWidth,
           }))
+          const unlabeledControls = [
+            ...document.querySelectorAll('input:not([type="hidden"]), textarea, select'),
+          ].filter((el) => {
+            if (el.getAttribute('aria-label') || el.getAttribute('aria-labelledby')) return false
+            if (el.closest('label')?.textContent?.trim()) return false
+            const id = el.getAttribute('id')
+            return !(id && document.querySelector(`label[for="${CSS.escape(id)}"]`))
+          }).length
           const robots = document.querySelector('meta[name="robots"]')?.getAttribute('content') || ''
           return {
             ovfX,
@@ -194,6 +202,7 @@ async function runWithNodePlaywright(chromium, origin) {
             mainHasId,
             badBlank,
             imgs,
+            unlabeledControls,
             robots,
             cspViolations: globalThis.__cspViolations || [],
           }
@@ -235,6 +244,7 @@ async function runWithNodePlaywright(chromium, origin) {
         if (!info.hasMain || info.headerInMain || info.footerInMain) errs.push('bad_landmarks')
         if (spec.hasShell && (!info.skipLink || !info.mainHasId)) errs.push('missing_skip_or_main_id')
         if (info.badBlank > 0) errs.push(`badBlank=${info.badBlank}`)
+        if (info.unlabeledControls > 0) errs.push(`unlabeledControls=${info.unlabeledControls}`)
         for (const im of info.imgs) {
           if (!im.alt || !im.wAttr || !im.hAttr || !im.complete || im.natW <= 0) errs.push(`img_issue=${JSON.stringify(im)}`)
           if (spec.path !== '/' && im.src.includes('logo-transparent.webp')) errs.push(`heavy_logo=${im.src}`)
@@ -318,6 +328,40 @@ async function runWithNodePlaywright(chromium, origin) {
     if (e2ePageErrs.length) failures.push(`e2e: pageerr=${e2ePageErrs.join('; ')}`)
     console.log('  ✓ e2e     admin auth (blank/401/login/filter/logout) + skip-link')
     await e2eContext.close()
+
+    // 移动端交互 E2E：390x844 下单 -> /pay 零横向溢出 + 非法订单号拦截
+    const mobCtx = await browser.newContext({ viewport: { width: 390, height: 844 } })
+    const mobPage = await mobCtx.newPage()
+    const mobPageErrs = []
+    await mobPage.addInitScript(() => {
+      globalThis.__cspViolations = []
+      document.addEventListener('securitypolicyviolation', (e) => {
+        globalThis.__cspViolations.push({ directive: e.violatedDirective, blocked: e.blockedURI })
+      })
+    })
+    mobPage.on('pageerror', (e) => mobPageErrs.push(String(e)))
+
+    await mobPage.goto(`${origin}/`, { waitUntil: 'networkidle' })
+    await mobPage.fill('#deposit-name', '移动客户')
+    await mobPage.fill('#deposit-contact', '13900008888')
+    await mobPage.click('button[aria-label="同意预定须知"]')
+    await mobPage.click('#deposit button[type="submit"]')
+    await mobPage.waitForURL(/\/pay\?no=SM/, { timeout: 10_000 })
+    const mobOrderNo = new URL(mobPage.url()).searchParams.get('no') || ''
+    await mobPage.locator(`text=${mobOrderNo}`).first().waitFor({ timeout: 5000 })
+    const mobPayOvf = await mobPage.evaluate(() => Math.max(0, document.documentElement.scrollWidth - window.innerWidth))
+    if (mobPayOvf > 0) failures.push(`e2e mobile /pay overflow: ${mobPayOvf}px`)
+
+    await mobPage.goto(`${origin}/pay?no=${'X'.repeat(160)}`, { waitUntil: 'networkidle' })
+    const invalidPayAlert = await mobPage.locator('[role="alert"]').textContent()
+    if (!invalidPayAlert?.includes('格式不正确')) {
+      failures.push(`e2e invalid /pay?no alert missing: ${invalidPayAlert}`)
+    }
+    const mobCsp = await mobPage.evaluate(() => globalThis.__cspViolations || [])
+    if (mobCsp.length) failures.push(`e2e mobile csp=${JSON.stringify(mobCsp)}`)
+    if (mobPageErrs.length) failures.push(`e2e mobile pageerr=${mobPageErrs.join('; ')}`)
+    console.log(`  ✓ e2e     mobile checkout -> /pay (${mobOrderNo}, ovfX=0) + invalid-order guard`)
+    await mobCtx.close()
   } finally {
     await browser.close()
   }
@@ -372,8 +416,14 @@ with sync_playwright() as p:
                 complete: img.complete,
                 natW: img.naturalWidth,
               }));
+              const unlabeledControls = [...document.querySelectorAll('input:not([type="hidden"]), textarea, select')].filter((el) => {
+                if (el.getAttribute('aria-label') || el.getAttribute('aria-labelledby')) return false;
+                if (el.closest('label')?.textContent?.trim()) return false;
+                const id = el.getAttribute('id');
+                return !(id && document.querySelector('label[for="' + CSS.escape(id) + '"]'));
+              }).length;
               const robots = document.querySelector('meta[name="robots"]')?.getAttribute('content') || '';
-              return { ovfX, h1Count, hasMain: Boolean(main), headerInMain, footerInMain, skipLink, mainHasId, badBlank, imgs, robots, cspViolations: window.__cspViolations || [] };
+              return { ovfX, h1Count, hasMain: Boolean(main), headerInMain, footerInMain, skipLink, mainHasId, badBlank, imgs, unlabeledControls, robots, cspViolations: window.__cspViolations || [] };
             }""")
 
             if vp_name == "mobile" and route == "/":
@@ -413,6 +463,7 @@ with sync_playwright() as p:
             if not info["hasMain"] or info["headerInMain"] or info["footerInMain"]: errs.append("bad_landmarks")
             if spec["hasShell"] and (not info["skipLink"] or not info["mainHasId"]): errs.append("missing_skip_or_main_id")
             if info["badBlank"] > 0: errs.append(f"badBlank={info['badBlank']}")
+            if info["unlabeledControls"] > 0: errs.append(f"unlabeledControls={info['unlabeledControls']}")
             for im in info["imgs"]:
                 if not im["alt"] or not im["wAttr"] or not im["hAttr"] or not im["complete"] or im["natW"] <= 0:
                     errs.append(f"img_issue={im}")
@@ -486,6 +537,34 @@ with sync_playwright() as p:
         failures.append(f"e2e: pageerr={e2e_page_errs}")
     print("  ✓ e2e     admin auth (blank/401/login/filter/logout) + skip-link")
     e2e_ctx.close()
+
+    mob_ctx = browser.new_context(viewport={"width": 390, "height": 844})
+    mob_page = mob_ctx.new_page()
+    mob_errs = []
+    mob_page.add_init_script("window.__cspViolations=[];document.addEventListener('securitypolicyviolation',e=>window.__cspViolations.push({d:e.violatedDirective,b:e.blockedURI}));")
+    mob_page.on("pageerror", lambda e: mob_errs.append(str(e)))
+    mob_page.goto(f"{origin}/", wait_until="networkidle")
+    mob_page.fill("#deposit-name", "移动客户")
+    mob_page.fill("#deposit-contact", "13900008888")
+    mob_page.click('button[aria-label="同意预定须知"]')
+    mob_page.click('#deposit button[type="submit"]')
+    mob_page.wait_for_url("**/pay?no=SM*", timeout=10000)
+    mob_no = parse_qs(urlparse(mob_page.url).query).get("no", [""])[0]
+    mob_page.locator(f"text={mob_no}").first.wait_for(timeout=5000)
+    mob_ovf = mob_page.evaluate("() => Math.max(0, document.documentElement.scrollWidth - window.innerWidth)")
+    if mob_ovf > 0:
+        failures.append(f"e2e mobile /pay overflow: {mob_ovf}px")
+    mob_page.goto(f"{origin}/pay?no=" + ("X" * 160), wait_until="networkidle")
+    inv_txt = mob_page.locator('[role="alert"]').text_content() or ""
+    if "格式不正确" not in inv_txt:
+        failures.append(f"e2e invalid /pay?no alert missing: {inv_txt}")
+    mob_csp = mob_page.evaluate("() => window.__cspViolations || []")
+    if mob_csp:
+        failures.append(f"e2e mobile csp={mob_csp}")
+    if mob_errs:
+        failures.append(f"e2e mobile pageerr={mob_errs}")
+    print(f"  ✓ e2e     mobile checkout -> /pay ({mob_no}, ovfX=0) + invalid-order guard")
+    mob_ctx.close()
     browser.close()
 
 print(json.dumps({"checks": checks, "failures": failures}))
