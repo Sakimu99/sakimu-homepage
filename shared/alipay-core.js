@@ -12,6 +12,7 @@ const SIGN_HASH = { RSA2: 'SHA-256', RSA: 'SHA-1' }
 
 const encoder = new TextEncoder()
 const decoder = new TextDecoder('utf-8')
+const latin1Decoder = new TextDecoder('latin1')
 
 /* ------------------------------ 编码工具 ------------------------------ */
 
@@ -38,13 +39,26 @@ function pemToDer(pem) {
 }
 
 /** 把单行 Base64 / PEM / 带 \n 转义的密钥统一成 DER */
-function rawToDerCandidates(raw, { privateKey }) {
+function rawToDerCandidates(raw) {
   const text = String(raw ?? '').trim().replace(/\\n/g, '\n')
   const out = []
-  if (text.includes('-----BEGIN')) out.push(pemToDer(text))
+  if (text.includes('-----BEGIN')) {
+    try {
+      out.push(pemToDer(text))
+    } catch {
+      /* 留给后续统一抛密钥格式错误 */
+    }
+    return out
+  }
   const body = text.replace(/\s+/g, '')
-  if (body) out.push(base64ToBytes(body))
-  return out.length ? out : [[]]
+  if (body) {
+    try {
+      out.push(base64ToBytes(body))
+    } catch {
+      /* 留给后续统一抛密钥格式错误 */
+    }
+  }
+  return out
 }
 
 /* ------------------------------ 时间戳 ------------------------------ */
@@ -216,7 +230,7 @@ export function isMobileUserAgent(userAgent = '') {
 }
 
 /** 网关类接口（form POST + JSON 响应）；code 非 10000 抛 AlipayError */
-export async function execute({ cfg, method, bizContent = {} }) {
+export async function execute({ cfg, method, bizContent = {}, timeoutMs = 15000, fetchImpl = fetch }) {
   const params = publicParams(method, cfg)
   if (bizContent && Object.keys(bizContent).length > 0) {
     params.biz_content = JSON.stringify(bizContent)
@@ -228,13 +242,16 @@ export async function execute({ cfg, method, bizContent = {} }) {
 
   let response
   try {
-    response = await fetch(cfg.gateway, {
+    response = await fetchImpl(cfg.gateway, {
       method: 'POST',
       headers: { 'content-type': 'application/x-www-form-urlencoded;charset=utf-8' },
       body: form.toString(),
-      signal: AbortSignal.timeout(15000),
+      signal: AbortSignal.timeout(timeoutMs),
     })
   } catch (error) {
+    if (error?.name === 'TimeoutError' || error?.name === 'AbortError') {
+      throw new AlipayError('TIMEOUT', `调用 ${method} 超时`)
+    }
     throw new AlipayError('NETWORK_ERROR', `调用 ${method} 失败：${error.message}`)
   }
 
@@ -268,6 +285,23 @@ export async function execute({ cfg, method, bizContent = {} }) {
 
 /* ------------------------------ 报文解析 ------------------------------ */
 
+function decodePercentBytes(rawPart, charsetDecoder) {
+  const plusAsSpace = rawPart.replace(/\+/g, ' ')
+  const out = []
+  for (let i = 0; i < plusAsSpace.length; i += 1) {
+    if (plusAsSpace[i] === '%' && i + 2 < plusAsSpace.length) {
+      const hex = plusAsSpace.slice(i + 1, i + 3)
+      if (/^[0-9a-fA-F]{2}$/.test(hex)) {
+        out.push(Number.parseInt(hex, 16))
+        i += 2
+        continue
+      }
+    }
+    out.push(plusAsSpace.charCodeAt(i) & 0xff)
+  }
+  return charsetDecoder.decode(new Uint8Array(out))
+}
+
 /**
  * 解析异步通知 / 同步跳转报文。
  * 按报文声明的 charset 解码（支付宝可能回 GBK），否则验签会假失败。
@@ -278,22 +312,37 @@ export function parseNotifyBody(body, contentType = '') {
   else if (body instanceof ArrayBuffer) bytes = new Uint8Array(body)
   else bytes = encoder.encode(String(body ?? ''))
 
-  let ascii = ''
-  for (let i = 0; i < bytes.length; i += 1) ascii += String.fromCharCode(bytes[i])
+  const ascii = latin1Decoder.decode(bytes)
   const declared =
     /(?:^|&)charset=([A-Za-z0-9_-]+)/.exec(ascii)?.[1]?.toLowerCase() ||
     /charset=([A-Za-z0-9_-]+)/i.exec(contentType)?.[1]?.toLowerCase() ||
     'utf-8'
 
-  let text
+  let charsetDecoder
   try {
-    text = new TextDecoder(declared).decode(bytes)
+    charsetDecoder = new TextDecoder(declared)
   } catch {
-    text = decoder.decode(bytes)
+    charsetDecoder = decoder
   }
 
   const params = {}
-  for (const [key, value] of new URLSearchParams(text)) params[key] = value
+  if (declared === 'utf-8' || declared === 'utf8') {
+    for (const [key, value] of new URLSearchParams(charsetDecoder.decode(bytes))) {
+      params[key] = value
+    }
+    return { params, charset: declared }
+  }
+
+  // 非 UTF-8（如 GBK）时需先还原 %XX 原始字节再按目标字符集解码
+  for (const pair of ascii.split('&')) {
+    if (!pair) continue
+    const eq = pair.indexOf('=')
+    const rawKey = eq === -1 ? pair : pair.slice(0, eq)
+    const rawVal = eq === -1 ? '' : pair.slice(eq + 1)
+    const key = decodePercentBytes(rawKey, charsetDecoder)
+    const val = decodePercentBytes(rawVal, charsetDecoder)
+    params[key] = val
+  }
   return { params, charset: declared }
 }
 
