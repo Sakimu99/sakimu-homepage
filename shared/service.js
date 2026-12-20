@@ -37,6 +37,23 @@ function normalizeOrderId(value, label = '订单号') {
   return trimmed
 }
 
+function toCents(value) {
+  if (value === undefined || value === null || value === '') return null
+  const num = Number(value)
+  if (!Number.isFinite(num) || num < 0) return null
+  const cents = Math.round(num * 100)
+  if (Math.abs(num * 100 - cents) > 1e-6) return null
+  return cents
+}
+
+function wrapGatewayError(error) {
+  if (error instanceof ApiError) return error
+  if (error instanceof AlipayError) {
+    return new ApiError(502, 'ALIPAY_ERROR', error.message, { alipay_code: error.code })
+  }
+  return new ApiError(502, 'GATEWAY_UNAVAILABLE', '支付网关暂时不可用，请稍后重试')
+}
+
 function isValidIsoDate(dateStr) {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(dateStr ?? ''))
   if (!match) return false
@@ -123,6 +140,22 @@ export function createService(ctx) {
   const alipayCfg = config.alipay
 
   const alipayReady = Boolean(alipayCfg.appId && alipayCfg.privateKey && alipayCfg.alipayPublicKey)
+
+  // 同进程按订单号串行化状态变更（防并发 notify/sync/close/refund 交错竞态）
+  const orderLocks = new Map()
+  function withOrderLock(outTradeNo, task) {
+    const prev = orderLocks.get(outTradeNo) ?? Promise.resolve()
+    const run = prev.then(task, task)
+    const settled = run.then(
+      () => undefined,
+      () => undefined,
+    )
+    orderLocks.set(outTradeNo, settled)
+    settled.finally(() => {
+      if (orderLocks.get(outTradeNo) === settled) orderLocks.delete(outTradeNo)
+    })
+    return run
+  }
 
   function missingFields() {
     const missing = []
@@ -228,11 +261,29 @@ export function createService(ctx) {
         const prevStatus = order.last_trade_status
         order.last_trade_status = node.trade_status
         if (TRADE_SUCCESS.has(node.trade_status)) {
+          // 严格状态机：终态 CLOSED / REFUNDED 绝不回退为 PAID，仅记录审计事件
+          if (order.status === STATUS.CLOSED) {
+            if (!(order.events ?? []).some((e) => e.type === 'late-paid-after-closed')) {
+              pushEvent(order, 'late-paid-after-closed', `已关闭订单收到成功通知（${source}），保持 CLOSED 状态待人工核查`, {
+                trade_status: node.trade_status,
+                trade_no: node.trade_no ?? null,
+              })
+            }
+            return order
+          }
+          if (order.status === STATUS.REFUNDED) {
+            if (!(order.events ?? []).some((e) => e.type === 'notify-after-refunded')) {
+              pushEvent(order, 'notify-after-refunded', `已全额退款订单收到支付状态同步（${source}），保持 REFUNDED 状态`, {
+                trade_status: node.trade_status,
+              })
+            }
+            return order
+          }
           if (!order.paid_at) {
             order.paid_at = nowIso()
             pushEvent(order, 'paid', `支付成功（${source}）`, { trade_status: node.trade_status })
           }
-          if (order.status === STATUS.PENDING || order.status === STATUS.CLOSED) {
+          if (order.status === STATUS.PENDING) {
             order.status = STATUS.PAID
           }
           order.trade_no = node.trade_no ?? order.trade_no
@@ -264,176 +315,196 @@ export function createService(ctx) {
     if (!outTradeNo || outTradeNo.length > 128 || CONTROL_CHAR_RE.test(outTradeNo)) {
       return { ok: false, reason: 'order', message: '商户订单号缺失或格式非法' }
     }
-    const order = await store.getOrder(outTradeNo)
 
-    // 订单不存在，但通知验签已通过（只有支付宝能签出来）：
-    // 说明本地记录丢了（清理误删 / 存储故障）。此时不能丢钱，按通知补录一条订单。
-    if (!order) {
-      const paid = TRADE_SUCCESS.has(String(params.trade_status))
-      if (!paid || Number(params.total_amount) !== Number(config.deposit.amount)) {
-        return { ok: false, reason: 'order', message: '订单不存在（且金额或状态不满足补录条件）' }
-      }
-      const at = nowIso()
-      try {
-        await store.createOrder({
-          out_trade_no: outTradeNo,
-          amount: Number(params.total_amount).toFixed(2),
-          subject: config.deposit.subject,
-          status: STATUS.PAID,
-          pay_method: 'unknown',
-          buyer: {
-            name: '（记录缺失）',
-            contact: '（记录缺失，可向支付宝交易号核对买家）',
-            type: '其他',
-            remark: '订单记录缺失，依据验签通过的异步通知补录',
-          },
-          trade_no: params.trade_no ?? null,
-          paid_at: at,
-          paid_amount: Number(params.total_amount).toFixed(2),
-          last_trade_status: params.trade_status,
-          closed_at: null,
-          refunds: [],
-          events: [
-            {
-              at,
-              type: 'recovered-notify',
-              message: '订单不存在，依据验签通过的异步通知补录（金额/状态已校验）',
-              trade_status: params.trade_status,
+    return withOrderLock(outTradeNo, async () => {
+      const order = await store.getOrder(outTradeNo)
+      const notifyCents = toCents(params.total_amount)
+
+      // 订单不存在，但通知验签已通过（只有支付宝能签出来）：
+      // 说明本地记录丢了（清理误删 / 存储故障）。此时不能丢钱，按通知补录一条订单。
+      if (!order) {
+        const paid = TRADE_SUCCESS.has(String(params.trade_status))
+        const expectedCents = toCents(config.deposit.amount)
+        if (!paid || notifyCents === null || notifyCents <= 0 || notifyCents !== expectedCents) {
+          return { ok: false, reason: 'order', message: '订单不存在（且金额或状态不满足补录条件）' }
+        }
+        const at = nowIso()
+        const normalizedAmount = (notifyCents / 100).toFixed(2)
+        try {
+          await store.createOrder({
+            out_trade_no: outTradeNo,
+            amount: normalizedAmount,
+            subject: config.deposit.subject,
+            status: STATUS.PAID,
+            pay_method: 'unknown',
+            buyer: {
+              name: '（记录缺失）',
+              contact: '（记录缺失，可向支付宝交易号核对买家）',
+              type: '其他',
+              remark: '订单记录缺失，依据验签通过的异步通知补录',
             },
-          ],
-          created_at: at,
-          updated_at: at,
-        })
-        return { ok: true, recovered: true }
-      } catch (error) {
-        return { ok: false, reason: 'order', message: `补录失败：${error.message}` }
+            trade_no: params.trade_no ?? null,
+            paid_at: at,
+            paid_amount: normalizedAmount,
+            last_trade_status: params.trade_status,
+            closed_at: null,
+            refunds: [],
+            events: [
+              {
+                at,
+                type: 'recovered-notify',
+                message: '订单不存在，依据验签通过的异步通知补录（金额/状态已校验）',
+                trade_status: params.trade_status,
+              },
+            ],
+            created_at: at,
+            updated_at: at,
+          })
+          return { ok: true, recovered: true }
+        } catch {
+          return { ok: false, reason: 'order', message: '补录订单失败' }
+        }
       }
-    }
 
-    if (Number(params.total_amount) !== Number(order.amount)) {
-      await store.updateOrder(outTradeNo, (current) => {
-        pushEvent(current, 'amount-mismatch', '异步通知金额与订单金额不一致，已忽略', {
-          notify_amount: params.total_amount,
-          order_amount: order.amount,
+      const orderCents = toCents(order.amount)
+      if (notifyCents === null || notifyCents <= 0 || notifyCents !== orderCents) {
+        await store.updateOrder(outTradeNo, (current) => {
+          pushEvent(current, 'amount-mismatch', '异步通知金额与订单金额不一致，已忽略', {
+            notify_amount: params.total_amount,
+            order_amount: order.amount,
+          })
+          return current
         })
-        return current
-      })
-      return { ok: false, reason: 'amount', message: '金额不一致' }
-    }
+        return { ok: false, reason: 'amount', message: '金额不一致' }
+      }
 
-    await applyTradeNode(
-      outTradeNo,
-      { trade_status: params.trade_status, trade_no: params.trade_no, total_amount: params.total_amount },
-      'async-notify',
-    )
-    return { ok: true }
+      await applyTradeNode(
+        outTradeNo,
+        { trade_status: params.trade_status, trade_no: params.trade_no, total_amount: (notifyCents / 100).toFixed(2) },
+        'async-notify',
+      )
+      return { ok: true }
+    })
   }
 
   async function syncOrder(outTradeNo) {
     assertReady()
     const id = normalizeOrderId(outTradeNo)
-    const order = await store.getOrder(id)
-    if (!order) throw notFound('订单不存在')
-    try {
-      const node = await core.tradeQuery(alipayCfg, id)
-      const updated = await applyTradeNode(id, node, 'trade-query')
-      return { order: publicOrder(updated), trade: node }
-    } catch (error) {
-      if (error instanceof AlipayError && String(error.code).includes('TRADE_NOT_EXIST')) {
-        return { order: publicOrder(order), trade: null }
+    return withOrderLock(id, async () => {
+      const order = await store.getOrder(id)
+      if (!order) throw notFound('订单不存在')
+      try {
+        const node = await core.tradeQuery(alipayCfg, id)
+        const updated = await applyTradeNode(id, node, 'trade-query')
+        return { order: publicOrder(updated), trade: node }
+      } catch (error) {
+        if (error instanceof AlipayError && String(error.code).includes('TRADE_NOT_EXIST')) {
+          return { order: publicOrder(order), trade: null }
+        }
+        throw wrapGatewayError(error)
       }
-      throw new ApiError(502, 'ALIPAY_ERROR', error.message, {
-        alipay_code: error.code,
-        alipay_node: error.node ?? null,
-      })
-    }
+    })
   }
 
   async function closeOrder(outTradeNo) {
     assertReady()
     const id = normalizeOrderId(outTradeNo)
-    const order = await store.getOrder(id)
-    if (!order) throw notFound('订单不存在')
-    if (order.status !== STATUS.PENDING) {
-      throw conflict(`当前状态（${STATUS_LABEL[order.status] ?? order.status}）不能关闭交易`, 'STATUS_NOT_CLOSABLE')
-    }
-    try {
-      await core.tradeClose(alipayCfg, id)
-    } catch (error) {
-      if (!(error instanceof AlipayError && String(error.code).includes('TRADE_NOT_EXIST'))) {
-        throw new ApiError(502, 'ALIPAY_ERROR', error.message, { alipay_code: error.code })
+    return withOrderLock(id, async () => {
+      const order = await store.getOrder(id)
+      if (!order) throw notFound('订单不存在')
+      if (order.status !== STATUS.PENDING) {
+        throw conflict(`当前状态（${STATUS_LABEL[order.status] ?? order.status}）不能关闭交易`, 'STATUS_NOT_CLOSABLE')
       }
-    }
-    const updated = await store.updateOrder(id, (current) => {
-      current.status = STATUS.CLOSED
-      current.closed_at = nowIso()
-      pushEvent(current, 'closed', '商户主动关闭交易（alipay.trade.close）')
-      return current
+      try {
+        await core.tradeClose(alipayCfg, id)
+      } catch (error) {
+        if (!(error instanceof AlipayError && String(error.code).includes('TRADE_NOT_EXIST'))) {
+          throw wrapGatewayError(error)
+        }
+      }
+      const updated = await store.updateOrder(id, (current) => {
+        if (current.status !== STATUS.PENDING) return current
+        current.status = STATUS.CLOSED
+        current.closed_at = nowIso()
+        pushEvent(current, 'closed', '商户主动关闭交易（alipay.trade.close）')
+        return current
+      })
+      return publicOrder(updated)
     })
-    return publicOrder(updated)
   }
 
   async function refundOrder(outTradeNo, { amount, reason } = {}) {
     assertReady()
     const id = normalizeOrderId(outTradeNo)
-    const order = await store.getOrder(id)
-    if (!order) throw notFound('订单不存在')
-    if (!PAID_STATUSES.has(order.status)) {
-      throw conflict(
-        `只有已支付的订单可以退款，当前状态：${STATUS_LABEL[order.status] ?? order.status}`,
-        'STATUS_NOT_REFUNDABLE',
-      )
-    }
-
-    const paid = Number(order.paid_amount ?? order.amount)
-    const already = refundedTotal(order)
-    const refundable = Number((paid - already).toFixed(2))
-    const rawTarget = amount === undefined || amount === null || amount === '' ? refundable : Number(amount)
-
-    if (!Number.isFinite(rawTarget) || rawTarget <= 0) throw badRequest('退款金额不合法')
-    const target = Number(rawTarget.toFixed(2))
-    if (target <= 0 || Math.abs(rawTarget - target) > 1e-6) {
-      throw badRequest('退款金额最多保留两位小数')
-    }
-    if (target > refundable + 1e-9) {
-      throw badRequest(`退款金额超出可退余额（可退 ${refundable.toFixed(2)} 元）`)
-    }
-
-    const outRequestNo = `${id}R${(order.refunds?.length ?? 0) + 1}`
-    let node
-    try {
-      node = await core.tradeRefund(alipayCfg, {
-        outTradeNo: id,
-        refundAmount: target.toFixed(2),
-        outRequestNo,
-        refundReason: normalizeText(reason, 80) || '定金退款',
-      })
-    } catch (error) {
-      if (error instanceof AlipayError) {
-        throw new ApiError(502, 'ALIPAY_ERROR', error.message, { alipay_code: error.code })
+    return withOrderLock(id, async () => {
+      const order = await store.getOrder(id)
+      if (!order) throw notFound('订单不存在')
+      if (!PAID_STATUSES.has(order.status)) {
+        throw conflict(
+          `只有已支付的订单可以退款，当前状态：${STATUS_LABEL[order.status] ?? order.status}`,
+          'STATUS_NOT_REFUNDABLE',
+        )
       }
-      throw error
-    }
 
-    const updated = await store.updateOrder(id, (current) => {
-      current.refunds = [
-        ...(current.refunds ?? []),
-        {
-          out_request_no: outRequestNo,
-          amount: target.toFixed(2),
-          reason: normalizeText(reason, 80) || '定金退款',
-          alipay_refund_fee: node.refund_fee ?? null,
-          fund_change: node.fund_change ?? null,
-          refunded_at: nowIso(),
-        },
-      ]
-      const total = refundedTotal(current)
-      current.status = total >= paid - 1e-9 ? STATUS.REFUNDED : STATUS.PARTIALLY_REFUNDED
-      pushEvent(current, 'refund', `退款 ${target.toFixed(2)} 元（${outRequestNo}）`)
-      return current
+      const paidCents = toCents(order.paid_amount ?? order.amount) ?? 0
+      const alreadyCents = Math.round(refundedTotal(order) * 100)
+      const refundableCents = Math.max(0, paidCents - alreadyCents)
+      const targetCents =
+        amount === undefined || amount === null || amount === '' ? refundableCents : toCents(amount)
+
+      if (targetCents === null || targetCents <= 0) {
+        throw badRequest('退款金额不合法（需为大于 0 且最多两位小数的金额）')
+      }
+      if (targetCents > refundableCents) {
+        throw badRequest(`退款金额超出可退余额（可退 ${(refundableCents / 100).toFixed(2)} 元）`)
+      }
+
+      const targetAmount = (targetCents / 100).toFixed(2)
+      const outRequestNo = `${id}R${(order.refunds?.length ?? 0) + 1}`
+      const cleanReason = normalizeText(reason, 80) || '定金退款'
+
+      let node
+      try {
+        node = await core.tradeRefund(alipayCfg, {
+          outTradeNo: id,
+          refundAmount: targetAmount,
+          outRequestNo,
+          refundReason: cleanReason,
+        })
+      } catch (error) {
+        throw wrapGatewayError(error)
+      }
+
+      const updated = await store.updateOrder(id, (current) => {
+        const currentRefunds = Array.isArray(current.refunds) ? current.refunds : []
+        // 幂等保护：避免相同 out_request_no 重复累计
+        if (currentRefunds.some((r) => r.out_request_no === outRequestNo)) {
+          return current
+        }
+        const curPaidCents = toCents(current.paid_amount ?? current.amount) ?? paidCents
+        const curAlreadyCents = Math.round(refundedTotal(current) * 100)
+        if (curAlreadyCents + targetCents > curPaidCents) {
+          throw conflict('累计退款金额超过实付金额', 'REFUND_EXCEEDS_PAID')
+        }
+        current.refunds = [
+          ...currentRefunds,
+          {
+            out_request_no: outRequestNo,
+            amount: targetAmount,
+            reason: cleanReason,
+            alipay_refund_fee: node.refund_fee ?? null,
+            fund_change: node.fund_change ?? null,
+            refunded_at: nowIso(),
+          },
+        ]
+        const nextTotalCents = curAlreadyCents + targetCents
+        current.status = nextTotalCents >= curPaidCents ? STATUS.REFUNDED : STATUS.PARTIALLY_REFUNDED
+        pushEvent(current, 'refund', `退款 ${targetAmount} 元（${outRequestNo}）`)
+        return current
+      })
+
+      return { order: publicOrder(updated), refund: node }
     })
-
-    return { order: publicOrder(updated), refund: node }
   }
 
   async function queryRefund(outTradeNo, outRequestNo) {
@@ -443,10 +514,7 @@ export function createService(ctx) {
     try {
       return await core.refundQuery(alipayCfg, { outTradeNo: orderId, outRequestNo: requestId })
     } catch (error) {
-      if (error instanceof AlipayError) {
-        throw new ApiError(502, 'ALIPAY_ERROR', error.message, { alipay_code: error.code })
-      }
-      throw error
+      throw wrapGatewayError(error)
     }
   }
 
@@ -463,10 +531,7 @@ export function createService(ctx) {
       const node = await core.billDownloadUrl(alipayCfg, { billType: normalizedType, billDate })
       return { bill_download_url: node.bill_download_url, raw: node }
     } catch (error) {
-      if (error instanceof AlipayError) {
-        throw new ApiError(502, 'ALIPAY_ERROR', error.message, { alipay_code: error.code })
-      }
-      throw error
+      throw wrapGatewayError(error)
     }
   }
 

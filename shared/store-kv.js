@@ -64,22 +64,26 @@ export function createKvStore(kv) {
 
     async listOrders({ status, limit = 100 } = {}) {
       const max = Math.max(1, Math.min(limit, 500))
-      const entries = []
+      const top = []
       let cursor
       do {
         const page = await kv.list({ prefix: INDEX_PREFIX, limit: 1000, cursor })
         for (const key of page.keys) {
           const meta = key.metadata ?? {}
           if (status && meta.status !== status) continue
-          entries.push({ name: key.name, meta })
+          top.push({ name: key.name, meta })
+        }
+        // 只保留最新 max 条：避免历史订单 >2000 时旧数据截断导致最新订单丢失
+        if (top.length > max * 2) {
+          top.sort((a, b) => (a.name < b.name ? 1 : -1))
+          top.length = max
         }
         cursor = page.list_complete ? undefined : page.cursor
-        if (entries.length > 2000) break
       } while (cursor)
 
       // idx 键名内含 ISO 时间，倒序即最新在前
-      entries.sort((a, b) => (a.name < b.name ? 1 : -1))
-      const picked = entries.slice(0, max)
+      top.sort((a, b) => (a.name < b.name ? 1 : -1))
+      const picked = top.slice(0, max)
       const orders = await Promise.all(
         picked.map((entry) => {
           const outTradeNo = entry.name.slice(entry.name.lastIndexOf(':') + 1)
