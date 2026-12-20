@@ -24,7 +24,33 @@ export const STATUS_LABEL = {
 export const PROJECT_TYPES = ['网站 / 官网', '小程序', '移动 App', 'AI 应用', '管理系统', '其他']
 
 const PAID_STATUSES = new Set([STATUS.PAID, STATUS.PARTIALLY_REFUNDED])
+const VALID_STATUSES = new Set(Object.values(STATUS))
+const BILL_TYPES = new Set(['trade', 'signcustomer'])
 const TRADE_SUCCESS = new Set(['TRADE_SUCCESS', 'TRADE_FINISHED'])
+const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/
+
+function normalizeOrderId(value, label = '订单号') {
+  const trimmed = String(value ?? '').trim()
+  if (!trimmed || trimmed.length > 128 || CONTROL_CHAR_RE.test(trimmed)) {
+    throw badRequest(`${label}格式不正确`)
+  }
+  return trimmed
+}
+
+function isValidIsoDate(dateStr) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(dateStr ?? ''))
+  if (!match) return false
+  const year = Number(match[1])
+  const month = Number(match[2])
+  const day = Number(match[3])
+  if (month < 1 || month > 12 || day < 1 || day > 31) return false
+  const check = new Date(Date.UTC(year, month - 1, day))
+  return (
+    check.getUTCFullYear() === year &&
+    check.getUTCMonth() === month - 1 &&
+    check.getUTCDate() === day
+  )
+}
 
 /* ------------------------------ 小工具 ------------------------------ */
 
@@ -190,7 +216,8 @@ export function createService(ctx) {
   }
 
   async function findPublicOrder(outTradeNo) {
-    const order = await store.getOrder(String(outTradeNo ?? '').trim())
+    const id = normalizeOrderId(outTradeNo)
+    const order = await store.getOrder(id)
     if (!order) throw notFound('订单不存在')
     return publicOrder(order)
   }
@@ -198,6 +225,7 @@ export function createService(ctx) {
   async function applyTradeNode(outTradeNo, node, source) {
     return store.updateOrder(outTradeNo, (order) => {
       if (node?.trade_status) {
+        const prevStatus = order.last_trade_status
         order.last_trade_status = node.trade_status
         if (TRADE_SUCCESS.has(node.trade_status)) {
           if (!order.paid_at) {
@@ -208,12 +236,14 @@ export function createService(ctx) {
             order.status = STATUS.PAID
           }
           order.trade_no = node.trade_no ?? order.trade_no
-          order.paid_amount = String(node.total_amount ?? order.amount)
+          if (!order.paid_amount) {
+            order.paid_amount = String(node.total_amount ?? order.amount)
+          }
         } else if (node.trade_status === 'TRADE_CLOSED' && order.status === STATUS.PENDING) {
           order.status = STATUS.CLOSED
           order.closed_at = nowIso()
           pushEvent(order, 'closed', `交易关闭（${source}）`)
-        } else if (node.trade_status === 'WAIT_BUYER_PAY') {
+        } else if (node.trade_status === 'WAIT_BUYER_PAY' && prevStatus !== 'WAIT_BUYER_PAY') {
           pushEvent(order, 'waiting', `等待买家付款（${source}）`)
         }
       }
@@ -230,7 +260,10 @@ export function createService(ctx) {
       return { ok: false, reason: 'app_id', message: 'app_id 不匹配' }
     }
 
-    const outTradeNo = String(params.out_trade_no ?? '')
+    const outTradeNo = String(params.out_trade_no ?? '').trim()
+    if (!outTradeNo || outTradeNo.length > 128 || CONTROL_CHAR_RE.test(outTradeNo)) {
+      return { ok: false, reason: 'order', message: '商户订单号缺失或格式非法' }
+    }
     const order = await store.getOrder(outTradeNo)
 
     // 订单不存在，但通知验签已通过（只有支付宝能签出来）：
@@ -298,11 +331,12 @@ export function createService(ctx) {
 
   async function syncOrder(outTradeNo) {
     assertReady()
-    const order = await store.getOrder(outTradeNo)
+    const id = normalizeOrderId(outTradeNo)
+    const order = await store.getOrder(id)
     if (!order) throw notFound('订单不存在')
     try {
-      const node = await core.tradeQuery(alipayCfg, outTradeNo)
-      const updated = await applyTradeNode(outTradeNo, node, 'trade-query')
+      const node = await core.tradeQuery(alipayCfg, id)
+      const updated = await applyTradeNode(id, node, 'trade-query')
       return { order: publicOrder(updated), trade: node }
     } catch (error) {
       if (error instanceof AlipayError && String(error.code).includes('TRADE_NOT_EXIST')) {
@@ -317,19 +351,20 @@ export function createService(ctx) {
 
   async function closeOrder(outTradeNo) {
     assertReady()
-    const order = await store.getOrder(outTradeNo)
+    const id = normalizeOrderId(outTradeNo)
+    const order = await store.getOrder(id)
     if (!order) throw notFound('订单不存在')
     if (order.status !== STATUS.PENDING) {
       throw conflict(`当前状态（${STATUS_LABEL[order.status] ?? order.status}）不能关闭交易`, 'STATUS_NOT_CLOSABLE')
     }
     try {
-      await core.tradeClose(alipayCfg, outTradeNo)
+      await core.tradeClose(alipayCfg, id)
     } catch (error) {
       if (!(error instanceof AlipayError && String(error.code).includes('TRADE_NOT_EXIST'))) {
         throw new ApiError(502, 'ALIPAY_ERROR', error.message, { alipay_code: error.code })
       }
     }
-    const updated = await store.updateOrder(outTradeNo, (current) => {
+    const updated = await store.updateOrder(id, (current) => {
       current.status = STATUS.CLOSED
       current.closed_at = nowIso()
       pushEvent(current, 'closed', '商户主动关闭交易（alipay.trade.close）')
@@ -340,7 +375,8 @@ export function createService(ctx) {
 
   async function refundOrder(outTradeNo, { amount, reason } = {}) {
     assertReady()
-    const order = await store.getOrder(outTradeNo)
+    const id = normalizeOrderId(outTradeNo)
+    const order = await store.getOrder(id)
     if (!order) throw notFound('订单不存在')
     if (!PAID_STATUSES.has(order.status)) {
       throw conflict(
@@ -352,18 +388,22 @@ export function createService(ctx) {
     const paid = Number(order.paid_amount ?? order.amount)
     const already = refundedTotal(order)
     const refundable = Number((paid - already).toFixed(2))
-    const target = amount === undefined || amount === null || amount === '' ? refundable : Number(amount)
+    const rawTarget = amount === undefined || amount === null || amount === '' ? refundable : Number(amount)
 
-    if (!Number.isFinite(target) || target <= 0) throw badRequest('退款金额不合法')
+    if (!Number.isFinite(rawTarget) || rawTarget <= 0) throw badRequest('退款金额不合法')
+    const target = Number(rawTarget.toFixed(2))
+    if (target <= 0 || Math.abs(rawTarget - target) > 1e-6) {
+      throw badRequest('退款金额最多保留两位小数')
+    }
     if (target > refundable + 1e-9) {
       throw badRequest(`退款金额超出可退余额（可退 ${refundable.toFixed(2)} 元）`)
     }
 
-    const outRequestNo = `${outTradeNo}R${(order.refunds?.length ?? 0) + 1}`
+    const outRequestNo = `${id}R${(order.refunds?.length ?? 0) + 1}`
     let node
     try {
       node = await core.tradeRefund(alipayCfg, {
-        outTradeNo,
+        outTradeNo: id,
         refundAmount: target.toFixed(2),
         outRequestNo,
         refundReason: normalizeText(reason, 80) || '定金退款',
@@ -375,7 +415,7 @@ export function createService(ctx) {
       throw error
     }
 
-    const updated = await store.updateOrder(outTradeNo, (current) => {
+    const updated = await store.updateOrder(id, (current) => {
       current.refunds = [
         ...(current.refunds ?? []),
         {
@@ -398,8 +438,10 @@ export function createService(ctx) {
 
   async function queryRefund(outTradeNo, outRequestNo) {
     assertReady()
+    const orderId = normalizeOrderId(outTradeNo, '商户订单号')
+    const requestId = normalizeOrderId(outRequestNo, '退款请求号')
     try {
-      return await core.refundQuery(alipayCfg, { outTradeNo, outRequestNo })
+      return await core.refundQuery(alipayCfg, { outTradeNo: orderId, outRequestNo: requestId })
     } catch (error) {
       if (error instanceof AlipayError) {
         throw new ApiError(502, 'ALIPAY_ERROR', error.message, { alipay_code: error.code })
@@ -410,11 +452,15 @@ export function createService(ctx) {
 
   async function billDownloadUrlOf({ billType = 'trade', billDate } = {}) {
     assertReady()
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(billDate ?? ''))) {
-      throw badRequest('账单日期格式应为 YYYY-MM-DD')
+    const normalizedType = String(billType || 'trade').trim()
+    if (!BILL_TYPES.has(normalizedType)) {
+      throw badRequest('账单类型仅支持 trade 或 signcustomer')
+    }
+    if (!isValidIsoDate(billDate)) {
+      throw badRequest('账单日期格式应为有效的 YYYY-MM-DD')
     }
     try {
-      const node = await core.billDownloadUrl(alipayCfg, { billType, billDate })
+      const node = await core.billDownloadUrl(alipayCfg, { billType: normalizedType, billDate })
       return { bill_download_url: node.bill_download_url, raw: node }
     } catch (error) {
       if (error instanceof AlipayError) {
@@ -424,7 +470,10 @@ export function createService(ctx) {
     }
   }
 
-  async function adminOrders(options) {
+  async function adminOrders(options = {}) {
+    if (options.status !== undefined && options.status !== '' && !VALID_STATUSES.has(options.status)) {
+      throw badRequest('订单状态筛选参数不合法')
+    }
     const [orders, summary] = await Promise.all([store.listOrders(options), store.stats()])
     return {
       stats: summary,

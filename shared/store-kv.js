@@ -45,7 +45,12 @@ export function createKvStore(kv) {
 
     async getOrder(outTradeNo) {
       const raw = await kv.get(`${ORDER_PREFIX}${outTradeNo}`)
-      return raw ? JSON.parse(raw) : null
+      if (!raw) return null
+      try {
+        return JSON.parse(raw)
+      } catch {
+        return null
+      }
     },
 
     async updateOrder(outTradeNo, mutate) {

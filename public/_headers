@@ -15,7 +15,15 @@
 /assets/*
   Cache-Control: public, max-age=31536000, immutable
 
-# 运营后台与支付结果页不收录、不缓存
+# 运营后台、下单支付页与支付结果页不收录、不缓存
+/pay
+  X-Robots-Tag: noindex, nofollow
+  Cache-Control: no-store
+
+/pay/*
+  X-Robots-Tag: noindex, nofollow
+  Cache-Control: no-store
+
 /deposit/admin
   X-Robots-Tag: noindex, nofollow
   Cache-Control: no-store

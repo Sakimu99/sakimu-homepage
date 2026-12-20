@@ -7,20 +7,14 @@ import { createKvStore } from '../../shared/store-kv.js'
 import { createService } from '../../shared/service.js'
 import { ApiError } from '../../shared/errors.js'
 import { parseNotifyBody } from '../../shared/alipay-core.js'
-
-const MAX_JSON_BYTES = 64 * 1024
-const MAX_NOTIFY_BYTES = 1024 * 1024
-const DEFAULT_ADMIN_LIMIT = 100
-const MAX_ADMIN_LIMIT = 500
-const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/
-
-const API_SECURITY_HEADERS = {
-  'x-content-type-options': 'nosniff',
-  'x-frame-options': 'DENY',
-  'referrer-policy': 'no-referrer',
-  'cache-control': 'no-store',
-  'x-robots-tag': 'noindex, nofollow',
-}
+import {
+  API_SECURITY_HEADERS,
+  MAX_JSON_BYTES,
+  MAX_NOTIFY_BYTES,
+  parseAdminLimit,
+  safeDecodeParam,
+  sanitizeLogValue,
+} from '../../shared/http-security.js'
 
 function json(data, status = 200, extraHeaders = {}) {
   return new Response(JSON.stringify(data), {
@@ -113,32 +107,6 @@ async function readJson(request) {
   }
 }
 
-function safeDecodeParam(raw, label = '订单号') {
-  let decoded
-  try {
-    decoded = decodeURIComponent(raw)
-  } catch {
-    throw new ApiError(400, 'BAD_REQUEST', `${label}格式不正确`)
-  }
-  const trimmed = decoded.trim()
-  if (!trimmed || trimmed.length > 128 || CONTROL_CHAR_RE.test(trimmed)) {
-    throw new ApiError(400, 'BAD_REQUEST', `${label}格式不正确`)
-  }
-  return trimmed
-}
-
-function parseAdminLimit(rawLimit) {
-  if (rawLimit === null || rawLimit === '') return DEFAULT_ADMIN_LIMIT
-  if (!/^\d+$/.test(rawLimit)) {
-    throw new ApiError(400, 'BAD_REQUEST', 'limit 必须是正整数')
-  }
-  const value = Number(rawLimit)
-  if (!Number.isSafeInteger(value) || value < 1) {
-    throw new ApiError(400, 'BAD_REQUEST', 'limit 必须是正整数')
-  }
-  return Math.min(value, MAX_ADMIN_LIMIT)
-}
-
 export async function onRequest(context) {
   const { request, env } = context
   const url = new URL(request.url)
@@ -159,11 +127,13 @@ export async function onRequest(context) {
         const result = await service.handleNotify(params)
         if (!result.ok) {
           console.warn(
-            `[notify] rejected: ${result.reason} ${result.message} out_trade_no=${params.out_trade_no} trade_status=${params.trade_status} charset=${charset}`,
+            `[notify] rejected: ${sanitizeLogValue(result.reason, 32)} ${sanitizeLogValue(result.message, 120)} out_trade_no=${sanitizeLogValue(params.out_trade_no, 64)} trade_status=${sanitizeLogValue(params.trade_status, 32)} charset=${sanitizeLogValue(charset, 16)}`,
           )
           return textResponse('failure', 200)
         }
-        console.log(`[notify] ok ${params.out_trade_no} ${params.trade_status} ip=${clientIp(request)}`)
+        console.log(
+          `[notify] ok ${sanitizeLogValue(params.out_trade_no, 64)} ${sanitizeLogValue(params.trade_status, 32)} ip=${sanitizeLogValue(clientIp(request), 64)}`,
+        )
         return textResponse('success', 200)
       } catch (error) {
         console.error('[notify] error', error?.message ?? error)

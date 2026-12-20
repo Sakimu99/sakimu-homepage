@@ -67,7 +67,16 @@ export function beijingTimestamp(date = new Date()) {
 
 /* ------------------------------ 密钥 ------------------------------ */
 
+const MAX_KEY_CACHE_SIZE = 16
 const keyCache = new Map()
+
+function rememberKey(cacheKey, key) {
+  if (keyCache.size >= MAX_KEY_CACHE_SIZE) {
+    const oldest = keyCache.keys().next().value
+    if (oldest !== undefined) keyCache.delete(oldest)
+  }
+  keyCache.set(cacheKey, key)
+}
 
 async function loadKey(raw, { privateKey }, signType) {
   const hash = SIGN_HASH[signType] ?? SIGN_HASH.RSA2
@@ -82,7 +91,7 @@ async function loadKey(raw, { privateKey }, signType) {
       const key = privateKey
         ? await crypto.subtle.importKey('pkcs8', der, algorithm, false, ['sign'])
         : await crypto.subtle.importKey('spki', der, algorithm, false, ['verify'])
-      keyCache.set(cacheKey, key)
+      rememberKey(cacheKey, key)
       return key
     } catch (error) {
       lastError = error
@@ -229,12 +238,16 @@ export async function execute({ cfg, method, bizContent = {} }) {
     throw new AlipayError('NETWORK_ERROR', `调用 ${method} 失败：${error.message}`)
   }
 
+  if (!response.ok) {
+    throw new AlipayError('HTTP_ERROR', `支付宝网关 HTTP ${response.status}`)
+  }
+
   const text = await response.text()
   let payload
   try {
     payload = JSON.parse(text)
   } catch {
-    throw new AlipayError('BAD_RESPONSE', `支付宝返回非 JSON：${text.slice(0, 200)}`)
+    throw new AlipayError('BAD_RESPONSE', '支付宝返回非 JSON 响应')
   }
 
   const nodeKey = `${method.replace(/\./g, '_')}_response`
