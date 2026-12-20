@@ -1,0 +1,192 @@
+/**
+ * 构建产物质量门禁（npm run verify:dist）：
+ * 校验 dist/ 静态产物、JS/CSS 体积预算、零开发态 inspectAttr、SEO/安全头一致性，
+ * 并通过 Node createApp() 实测响应头契约。
+ */
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { createApp } from '../server/index.mjs'
+import { buildAlipayConfig } from '../shared/config.js'
+import { createService } from '../shared/service.js'
+import { createKvStore } from '../shared/store-kv.js'
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+const DIST = path.join(ROOT, 'dist')
+const ASSETS = path.join(DIST, 'assets')
+
+const MAX_ENTRY_CSS_BYTES = 60 * 1024
+const MAX_ENTRY_JS_BYTES = 380 * 1024
+const MAX_LOGO_MARK_BYTES = 12 * 1024
+
+let passed = 0
+function check(name, condition, detail = '') {
+  if (!condition) {
+    throw new Error(`verify:dist 失败 — ${name}${detail ? ` (${detail})` : ''}`)
+  }
+  passed += 1
+  console.log(`  ✓ ${name}`)
+}
+
+function createMemoryKv() {
+  const map = new Map()
+  return {
+    async get(key) {
+      return map.get(key)?.value ?? null
+    },
+    async put(key, value, options = {}) {
+      map.set(key, { value: String(value), metadata: options.metadata ?? null })
+    },
+    async list({ prefix = '' } = {}) {
+      const keys = []
+      for (const [name, entry] of map.entries()) {
+        if (name.startsWith(prefix)) keys.push({ name, metadata: entry.metadata })
+      }
+      return { keys, list_complete: true }
+    },
+  }
+}
+
+async function main() {
+  console.log('\n【1】dist 产物与体积预算')
+  const requiredFiles = [
+    'index.html',
+    '_headers',
+    '_routes.json',
+    'robots.txt',
+    'sitemap.xml',
+    'assets/favicon.webp',
+    'assets/logo-mark.webp',
+    'assets/logo-transparent.webp',
+  ]
+  for (const rel of requiredFiles) {
+    check(`存在 dist/${rel}`, fs.existsSync(path.join(DIST, rel)))
+  }
+
+  const assetFiles = fs.readdirSync(ASSETS)
+  const entryCss = assetFiles.find((f) => /^index-[^.]+\.css$/.test(f))
+  const entryJs = assetFiles.find((f) => /^index-[^.]+\.js$/.test(f))
+  check('存在入口 CSS 产物', Boolean(entryCss), entryCss ?? '')
+  check('存在入口 JS 产物', Boolean(entryJs), entryJs ?? '')
+
+  const cssBytes = fs.statSync(path.join(ASSETS, entryCss)).size
+  const jsBytes = fs.statSync(path.join(ASSETS, entryJs)).size
+  const logoMarkBytes = fs.statSync(path.join(ASSETS, 'logo-mark.webp')).size
+
+  check(
+    `入口 CSS 体积 <= ${(MAX_ENTRY_CSS_BYTES / 1024).toFixed(0)} KiB`,
+    cssBytes <= MAX_ENTRY_CSS_BYTES,
+    `${(cssBytes / 1024).toFixed(2)} KiB`,
+  )
+  check(
+    `入口 JS 体积 <= ${(MAX_ENTRY_JS_BYTES / 1024).toFixed(0)} KiB`,
+    jsBytes <= MAX_ENTRY_JS_BYTES,
+    `${(jsBytes / 1024).toFixed(2)} KiB`,
+  )
+  check(
+    `导航/页脚 logo-mark.webp <= ${(MAX_LOGO_MARK_BYTES / 1024).toFixed(0)} KiB`,
+    logoMarkBytes <= MAX_LOGO_MARK_BYTES,
+    `${(logoMarkBytes / 1024).toFixed(2)} KiB`,
+  )
+
+  // 确保 dev-only inspectAttr 未泄漏进生产包
+  const builtJsFiles = assetFiles.filter((f) => f.endsWith('.js'))
+  let inspectLeak = ''
+  for (const file of builtJsFiles) {
+    const text = fs.readFileSync(path.join(ASSETS, file), 'utf8')
+    if (text.includes('data-insp-path') || text.includes('kimi-plugin-inspect-react')) {
+      inspectLeak = file
+      break
+    }
+  }
+  check('生产 JS 不含开发态 inspectAttr 注入', !inspectLeak, inspectLeak)
+
+  console.log('\n【2】SEO 与安全响应头配置')
+  const indexHtml = fs.readFileSync(path.join(DIST, 'index.html'), 'utf8')
+  const robotsTxt = fs.readFileSync(path.join(DIST, 'robots.txt'), 'utf8')
+  const sitemapXml = fs.readFileSync(path.join(DIST, 'sitemap.xml'), 'utf8')
+  const headersTxt = fs.readFileSync(path.join(DIST, '_headers'), 'utf8')
+
+  check('index.html 含 canonical 指向 https://sakimu.cn/', indexHtml.includes('href="https://sakimu.cn/"'))
+  check('index.html 含 Open Graph 与 JSON-LD', indexHtml.includes('og:title') && indexHtml.includes('application/ld+json'))
+
+  for (const disallowed of ['/api/', '/pay', '/deposit/admin', '/deposit/result']) {
+    check(`robots.txt 包含 Disallow: ${disallowed}`, robotsTxt.includes(`Disallow: ${disallowed}`))
+  }
+  check('robots.txt 声明 Sitemap', robotsTxt.includes('Sitemap: https://sakimu.cn/sitemap.xml'))
+
+  for (const excluded of ['https://sakimu.cn/pay', '/deposit/admin', '/deposit/result']) {
+    check(`sitemap.xml 不包含 noindex 路径 ${excluded}`, !sitemapXml.includes(excluded))
+  }
+  for (const included of [
+    'https://sakimu.cn/',
+    'https://sakimu.cn/services',
+    'https://sakimu.cn/cases',
+    'https://sakimu.cn/contact',
+    'https://sakimu.cn/legal/terms',
+  ]) {
+    check(`sitemap.xml 包含 ${included}`, sitemapXml.includes(`<loc>${included}</loc>`))
+  }
+
+  for (const token of [
+    'Strict-Transport-Security:',
+    'X-Content-Type-Options: nosniff',
+    'X-Frame-Options: DENY',
+    'Referrer-Policy:',
+    'Permissions-Policy:',
+    'Cross-Origin-Opener-Policy:',
+    'X-Permitted-Cross-Domain-Policies: none',
+    'Content-Security-Policy:',
+    'Cache-Control: public, max-age=31536000, immutable',
+    '/pay\n',
+    '/deposit/admin\n',
+    '/deposit/result\n',
+  ]) {
+    const normalizedHeaders = headersTxt.replace(/\r\n/g, '\n')
+    check(`_headers 包含 ${token.trim()}`, normalizedHeaders.includes(token))
+  }
+
+  console.log('\n【3】Node 静态服务与安全头契约实测')
+  const shared = buildAlipayConfig({ PUBLIC_BASE_URL: 'https://sakimu.cn', ALIPAY_ENV: 'prod' })
+  const config = { port: 0, publicDir: DIST, dataDir: DIST, ...shared }
+  const service = createService({ config, store: createKvStore(createMemoryKv()) })
+  const { app } = createApp({ config, service, alipayReady: false, enableRequestLog: false })
+  const server = await new Promise((resolve) => {
+    const s = app.listen(0, '127.0.0.1', () => resolve(s))
+  })
+  const baseUrl = `http://127.0.0.1:${server.address().port}`
+
+  try {
+    const homeRes = await fetch(`${baseUrl}/`)
+    assert.equal(homeRes.status, 200)
+    check('首页返回 Content-Security-Policy', Boolean(homeRes.headers.get('content-security-policy')))
+    check('首页返回 X-Frame-Options: DENY', homeRes.headers.get('x-frame-options') === 'DENY')
+    check('首页返回 X-Content-Type-Options: nosniff', homeRes.headers.get('x-content-type-options') === 'nosniff')
+
+    const cssRes = await fetch(`${baseUrl}/assets/${entryCss}`)
+    assert.equal(cssRes.status, 200)
+    check(
+      '哈希资源返回 immutable 1y 缓存头',
+      cssRes.headers.get('cache-control') === 'public, max-age=31536000, immutable',
+    )
+
+    for (const noIndexRoute of ['/pay', '/deposit/admin', '/deposit/result']) {
+      const res = await fetch(`${baseUrl}${noIndexRoute}`)
+      assert.equal(res.status, 200)
+      check(
+        `${noIndexRoute} 返回 noindex, nofollow + no-store`,
+        res.headers.get('x-robots-tag') === 'noindex, nofollow' && res.headers.get('cache-control') === 'no-store',
+      )
+    }
+  } finally {
+    await new Promise((resolve) => server.close(resolve))
+  }
+
+  console.log(`\nverify:dist 全部通过（${passed} 项）\n`)
+}
+
+main().catch((error) => {
+  console.error(error.message || error)
+  process.exit(1)
+})

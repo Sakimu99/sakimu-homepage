@@ -10,6 +10,7 @@
   Permissions-Policy: camera=(), geolocation=(), microphone=(), payment=(), usb=()
   Cross-Origin-Opener-Policy: same-origin-allow-popups
   X-Permitted-Cross-Domain-Policies: none
+  Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; form-action 'self' https://*.alipay.com https://*.alipaydev.com; base-uri 'self'; frame-ancestors 'none'; object-src 'none'
 
 # Vite 产物带内容哈希，静态图片更换时请同时变更文件名
 /assets/*

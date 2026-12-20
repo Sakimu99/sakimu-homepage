@@ -187,6 +187,7 @@ describe('Node server/index.mjs security & edge parity', () => {
     assert.equal(home.headers.get('x-frame-options'), 'DENY')
     assert.equal(home.headers.get('cross-origin-opener-policy'), 'same-origin-allow-popups')
     assert.equal(home.headers.get('x-permitted-cross-domain-policies'), 'none')
+    assert.ok(home.headers.get('content-security-policy')?.includes("default-src 'self'"))
     assert.equal(home.headers.get('cache-control'), 'no-cache')
     assert.equal(home.headers.get('x-robots-tag'), null)
 

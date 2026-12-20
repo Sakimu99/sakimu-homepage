@@ -19,6 +19,9 @@ export const API_SECURITY_HEADERS = Object.freeze({
   'x-robots-tag': 'noindex, nofollow',
 })
 
+export const PAGE_CSP =
+  "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; form-action 'self' https://*.alipay.com https://*.alipaydev.com; base-uri 'self'; frame-ancestors 'none'; object-src 'none'"
+
 export const PAGE_SECURITY_HEADERS = Object.freeze({
   'x-content-type-options': 'nosniff',
   'referrer-policy': 'strict-origin-when-cross-origin',
@@ -26,6 +29,7 @@ export const PAGE_SECURITY_HEADERS = Object.freeze({
   'permissions-policy': 'camera=(), geolocation=(), microphone=(), payment=(), usb=()',
   'cross-origin-opener-policy': 'same-origin-allow-popups',
   'x-permitted-cross-domain-policies': 'none',
+  'content-security-policy': PAGE_CSP,
 })
 
 export function isNoIndexPagePath(pathname) {
