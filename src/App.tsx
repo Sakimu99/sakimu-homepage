@@ -32,7 +32,8 @@ function HashScroll() {
     if (!hash) return
     const id = hash.replace('#', '')
     const timer = window.setTimeout(() => {
-      document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      const prefersReduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+      document.getElementById(id)?.scrollIntoView({ behavior: prefersReduced ? 'auto' : 'smooth', block: 'start' })
     }, 60)
     return () => window.clearTimeout(timer)
   }, [hash, pathname])

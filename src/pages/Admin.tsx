@@ -425,7 +425,7 @@ export default function Admin() {
                 <tbody>
                   {orders.length === 0 && (
                     <tr>
-                      <td colSpan={5} className="px-4 py-10 text-center text-xs text-[#b8bad8]">
+                      <td colSpan={5} role="status" aria-live="polite" className="px-4 py-10 text-center text-xs text-[#b8bad8]">
                         {loading ? '加载中…' : '还没有订单'}
                       </td>
                     </tr>

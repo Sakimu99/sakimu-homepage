@@ -108,15 +108,39 @@ async function main() {
   const sitemapXml = fs.readFileSync(path.join(DIST, 'sitemap.xml'), 'utf8')
   const headersTxt = fs.readFileSync(path.join(DIST, '_headers'), 'utf8')
 
-  check('index.html 含 canonical 指向 https://sakimu.cn/', indexHtml.includes('href="https://sakimu.cn/"'))
+  const canonicalHref = indexHtml.match(/<link\s[^>]*\brel="canonical"[^>]*\bhref="([^"]+)"/i)?.[1] ?? ''
+  const ogUrlContent = indexHtml.match(/<meta\s[^>]*\bproperty="og:url"[^>]*\bcontent="([^"]+)"/i)?.[1] ?? ''
+  check('index.html canonical 与 og:url 均为 https://sakimu.cn/', canonicalHref === 'https://sakimu.cn/' && ogUrlContent === 'https://sakimu.cn/', `canonical=${canonicalHref}, og:url=${ogUrlContent}`)
   check('index.html 含 Open Graph 与 JSON-LD', indexHtml.includes('og:title') && indexHtml.includes('application/ld+json'))
 
-  for (const disallowed of ['/api/', '/pay', '/deposit/admin', '/deposit/result']) {
+  const referencedAssets = []
+  for (const m of indexHtml.matchAll(/<link\s[^>]*\brel="[^"]*\b(?:icon|apple-touch-icon|manifest)\b[^"]*"[^>]*\bhref="(\/[^"?#]+)"/gi)) {
+    referencedAssets.push(m[1])
+  }
+  for (const m of indexHtml.matchAll(/<meta\s[^>]*\b(?:property="og:image"|name="twitter:image")[^>]*\bcontent="https:\/\/sakimu\.cn(\/[^"?#]+)"/gi)) {
+    referencedAssets.push(m[1])
+  }
+  const ldJsonRaw = indexHtml.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/i)?.[1]
+  if (ldJsonRaw) {
+    const ldJson = JSON.parse(ldJsonRaw)
+    for (const node of ldJson['@graph'] || [ldJson]) {
+      if (typeof node.logo === 'string' && node.logo.startsWith('https://sakimu.cn/')) {
+        referencedAssets.push(node.logo.slice('https://sakimu.cn'.length))
+      }
+    }
+  }
+  check('index.html 声明了本地 icon/OG/Twitter/JSON-LD 图片', referencedAssets.length >= 4, `count=${referencedAssets.length}`)
+  for (const relUrl of new Set(referencedAssets)) {
+    const relPath = relUrl.replace(/^\/+/, '')
+    check(`引用的本地资源存在 dist/${relPath}`, fs.existsSync(path.join(DIST, relPath)))
+  }
+
+  for (const disallowed of ['/api/', '/admin', '/pay', '/deposit/admin', '/deposit/result']) {
     check(`robots.txt 包含 Disallow: ${disallowed}`, robotsTxt.includes(`Disallow: ${disallowed}`))
   }
   check('robots.txt 声明 Sitemap', robotsTxt.includes('Sitemap: https://sakimu.cn/sitemap.xml'))
 
-  for (const excluded of ['https://sakimu.cn/pay', '/deposit/admin', '/deposit/result']) {
+  for (const excluded of ['https://sakimu.cn/admin', 'https://sakimu.cn/pay', '/deposit/admin', '/deposit/result']) {
     check(`sitemap.xml 不包含 noindex 路径 ${excluded}`, !sitemapXml.includes(excluded))
   }
   for (const included of [
@@ -148,6 +172,74 @@ async function main() {
     const normalizedHeaders = headersTxt.replace(/\r\n/g, '\n')
     check(`_headers 包含 ${token.trim()}`, normalizedHeaders.includes(token))
   }
+
+  // 模拟 Cloudflare Pages _headers 通配符拼接语义，确保 Cache-Control / X-Robots-Tag 零重复拼接
+  const headerRules = []
+  let currentRule = null
+  for (const rawLine of headersTxt.split(/\r?\n/)) {
+    const trimmed = rawLine.trim()
+    if (!trimmed || trimmed.startsWith('#')) continue
+    if (!/^\s/.test(rawLine)) {
+      const pattern = new RegExp(`^${trimmed.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*')}$`)
+      currentRule = { path: trimmed, pattern, entries: [] }
+      headerRules.push(currentRule)
+      continue
+    }
+    if (currentRule && trimmed.includes(':')) {
+      const idx = trimmed.indexOf(':')
+      currentRule.entries.push([trimmed.slice(0, idx).trim().toLowerCase(), trimmed.slice(idx + 1).trim()])
+    }
+  }
+  const sampleHeaderPaths = [
+    '/',
+    '/services',
+    '/cases',
+    '/contact',
+    '/legal/terms',
+    `/assets/${entryCss}`,
+    `/assets/${entryJs}`,
+    '/assets/favicon.webp',
+    '/api/health',
+    '/admin',
+    '/admin/orders',
+    '/pay',
+    '/deposit/admin',
+    '/deposit/result',
+    '/robots.txt',
+    '/sitemap.xml',
+  ]
+  const noindexPaths = new Set(['/api/health', '/admin', '/admin/orders', '/pay', '/deposit/admin', '/deposit/result'])
+  let duplicateHeaderDetail = ''
+  let policyMismatchDetail = ''
+  for (const samplePath of sampleHeaderPaths) {
+    const merged = new Map()
+    for (const rule of headerRules) {
+      if (!rule.pattern.test(samplePath)) continue
+      for (const [k, v] of rule.entries) {
+        const list = merged.get(k) || []
+        list.push(v)
+        merged.set(k, list)
+      }
+    }
+    for (const k of ['cache-control', 'x-robots-tag']) {
+      const vals = merged.get(k) || []
+      if (vals.length > 1) {
+        duplicateHeaderDetail = `${samplePath} ${k}=[${vals.join(' | ')}]`
+        break
+      }
+    }
+    if (duplicateHeaderDetail) break
+    if (noindexPaths.has(samplePath)) {
+      const robots = (merged.get('x-robots-tag') || []).join(', ')
+      const cc = (merged.get('cache-control') || []).join(', ')
+      if (robots !== 'noindex, nofollow' || cc !== 'no-store') {
+        policyMismatchDetail = `${samplePath} robots="${robots}" cache="${cc}"`
+        break
+      }
+    }
+  }
+  check('_headers 通配符模拟零重复 Cache-Control / X-Robots-Tag 拼接', !duplicateHeaderDetail, duplicateHeaderDetail)
+  check('_headers 敏感路径严格声明 noindex, nofollow + no-store', !policyMismatchDetail, policyMismatchDetail)
 
   console.log('\n【3】Node 静态服务与安全头契约实测')
   const shared = buildAlipayConfig({ PUBLIC_BASE_URL: 'https://sakimu.cn', ALIPAY_ENV: 'prod' })

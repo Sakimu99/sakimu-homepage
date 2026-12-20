@@ -38,8 +38,10 @@ export default function Contact() {
   const [amount, setAmount] = useState('5.00')
   const [copied, setCopied] = useState(false)
   const copyTimerRef = useRef<number | undefined>(undefined)
+  const mountedRef = useRef(true)
 
   useEffect(() => {
+    mountedRef.current = true
     const controller = new AbortController()
     fetchDepositConfig({ signal: controller.signal })
       .then((cfg) => {
@@ -49,6 +51,7 @@ export default function Contact() {
         /* 卸载取消 */
       })
     return () => {
+      mountedRef.current = false
       controller.abort()
       if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current)
     }
@@ -57,11 +60,14 @@ export default function Contact() {
   async function copyEmail() {
     try {
       await navigator.clipboard.writeText(EMAIL)
+      if (!mountedRef.current) return
       setCopied(true)
       if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current)
-      copyTimerRef.current = window.setTimeout(() => setCopied(false), 1800)
+      copyTimerRef.current = window.setTimeout(() => {
+        if (mountedRef.current) setCopied(false)
+      }, 1800)
     } catch {
-      window.location.href = `mailto:${EMAIL}`
+      if (mountedRef.current) window.location.href = `mailto:${EMAIL}`
     }
   }
 
@@ -88,6 +94,7 @@ export default function Contact() {
             <button
               type="button"
               onClick={copyEmail}
+              aria-live="polite"
               className="inline-flex w-full items-center justify-center gap-2 rounded-full bg-gradient-to-r from-[#f27dab] to-[#8b5fbf] px-7 py-3.5 text-sm font-bold text-white shadow-lg shadow-pink-500/30 transition-transform hover:scale-105 sm:w-auto"
             >
               {copied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}

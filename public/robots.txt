@@ -1,6 +1,7 @@
 User-agent: *
 Allow: /
 Disallow: /api/
+Disallow: /admin
 Disallow: /pay
 Disallow: /deposit/admin
 Disallow: /deposit/result

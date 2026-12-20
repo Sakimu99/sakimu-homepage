@@ -310,6 +310,7 @@ export default function DepositResult() {
                     type="button"
                     onClick={copyOrderNo}
                     aria-label={copied ? '已复制商户订单号' : '复制商户订单号'}
+                    aria-live="polite"
                     className="inline-flex items-center gap-1.5 font-mono text-xs font-semibold text-[#2e3060] hover:text-[#e2548f]"
                   >
                     {order.out_trade_no}

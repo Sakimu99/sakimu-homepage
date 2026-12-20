@@ -191,7 +191,10 @@ async function runWithNodePlaywright(chromium, origin) {
             const id = el.getAttribute('id')
             return !(id && document.querySelector(`label[for="${CSS.escape(id)}"]`))
           }).length
+          const untypedButtons = [...document.querySelectorAll('button')].filter((b) => !b.getAttribute('type')).length
           const robots = document.querySelector('meta[name="robots"]')?.getAttribute('content') || ''
+          const canonical = document.querySelector('link[rel="canonical"]')?.getAttribute('href') || ''
+          const ogUrl = document.querySelector('meta[property="og:url"]')?.getAttribute('content') || ''
           return {
             ovfX,
             h1Count,
@@ -203,7 +206,10 @@ async function runWithNodePlaywright(chromium, origin) {
             badBlank,
             imgs,
             unlabeledControls,
+            untypedButtons,
             robots,
+            canonical,
+            ogUrl,
             cspViolations: globalThis.__cspViolations || [],
           }
         })
@@ -231,6 +237,10 @@ async function runWithNodePlaywright(chromium, origin) {
           const alertText = await page.locator('[role="alert"]').textContent()
           if (!alertText || !alertText.includes('订单号')) failures.push(`/pay missing-order alert missing: ${alertText}`)
         }
+        if (vpName === 'desktop' && spec.path === '/contact') {
+          const copyBtnCount = await page.locator('button[type="button"][aria-live="polite"]').count()
+          if (copyBtnCount < 1) failures.push('/contact copy button missing aria-live="polite"')
+        }
 
         checks += 1
         const errs = []
@@ -245,13 +255,20 @@ async function runWithNodePlaywright(chromium, origin) {
         if (spec.hasShell && (!info.skipLink || !info.mainHasId)) errs.push('missing_skip_or_main_id')
         if (info.badBlank > 0) errs.push(`badBlank=${info.badBlank}`)
         if (info.unlabeledControls > 0) errs.push(`unlabeledControls=${info.unlabeledControls}`)
+        if (info.untypedButtons > 0) errs.push(`untypedButtons=${info.untypedButtons}`)
         for (const im of info.imgs) {
           if (!im.alt || !im.wAttr || !im.hAttr || !im.complete || im.natW <= 0) errs.push(`img_issue=${JSON.stringify(im)}`)
           if (spec.path !== '/' && im.src.includes('logo-transparent.webp')) errs.push(`heavy_logo=${im.src}`)
         }
         if (spec.expectNoIndex) {
           if (!info.robots.includes('noindex')) errs.push(`meta_robots=${info.robots}`)
+          if (info.canonical) errs.push(`noindex_canonical=${info.canonical}`)
           if (!(hdrs['x-robots-tag'] || '').includes('noindex')) errs.push(`hdr_robots=${hdrs['x-robots-tag']}`)
+          if ((hdrs['cache-control'] || '') !== 'no-store') errs.push(`hdr_cache=${hdrs['cache-control']}`)
+        } else {
+          const expectedUrl = `https://sakimu.cn${spec.path}`
+          if (info.canonical !== expectedUrl) errs.push(`canonical=${info.canonical}!==${expectedUrl}`)
+          if (info.ogUrl !== expectedUrl) errs.push(`og_url=${info.ogUrl}!==${expectedUrl}`)
         }
 
         if (errs.length) failures.push(`${vpName} ${spec.path}: ${errs.join(', ')}`)
@@ -422,8 +439,11 @@ with sync_playwright() as p:
                 const id = el.getAttribute('id');
                 return !(id && document.querySelector('label[for="' + CSS.escape(id) + '"]'));
               }).length;
+              const untypedButtons = [...document.querySelectorAll('button')].filter((b) => !b.getAttribute('type')).length;
               const robots = document.querySelector('meta[name="robots"]')?.getAttribute('content') || '';
-              return { ovfX, h1Count, hasMain: Boolean(main), headerInMain, footerInMain, skipLink, mainHasId, badBlank, imgs, unlabeledControls, robots, cspViolations: window.__cspViolations || [] };
+              const canonical = document.querySelector('link[rel="canonical"]')?.getAttribute('href') || '';
+              const ogUrl = document.querySelector('meta[property="og:url"]')?.getAttribute('content') || '';
+              return { ovfX, h1Count, hasMain: Boolean(main), headerInMain, footerInMain, skipLink, mainHasId, badBlank, imgs, unlabeledControls, untypedButtons, robots, canonical, ogUrl, cspViolations: window.__cspViolations || [] };
             }""")
 
             if vp_name == "mobile" and route == "/":
@@ -450,6 +470,9 @@ with sync_playwright() as p:
                 txt = page.locator('[role="alert"]').text_content() or ""
                 if "订单号" not in txt:
                     failures.append(f"/pay missing-order alert missing: {txt}")
+            if vp_name == "desktop" and route == "/contact":
+                if page.locator('button[type="button"][aria-live="polite"]').count() < 1:
+                    failures.append('/contact copy button missing aria-live="polite"')
 
             checks += 1
             errs = []
@@ -464,6 +487,7 @@ with sync_playwright() as p:
             if spec["hasShell"] and (not info["skipLink"] or not info["mainHasId"]): errs.append("missing_skip_or_main_id")
             if info["badBlank"] > 0: errs.append(f"badBlank={info['badBlank']}")
             if info["unlabeledControls"] > 0: errs.append(f"unlabeledControls={info['unlabeledControls']}")
+            if info["untypedButtons"] > 0: errs.append(f"untypedButtons={info['untypedButtons']}")
             for im in info["imgs"]:
                 if not im["alt"] or not im["wAttr"] or not im["hAttr"] or not im["complete"] or im["natW"] <= 0:
                     errs.append(f"img_issue={im}")
@@ -471,7 +495,13 @@ with sync_playwright() as p:
                     errs.append(f"heavy_logo={im['src']}")
             if spec["expectNoIndex"]:
                 if "noindex" not in info["robots"]: errs.append(f"meta_robots={info['robots']}")
+                if info["canonical"]: errs.append(f"noindex_canonical={info['canonical']}")
                 if "noindex" not in hdrs.get("x-robots-tag", ""): errs.append(f"hdr_robots={hdrs.get('x-robots-tag')}")
+                if hdrs.get("cache-control", "") != "no-store": errs.append(f"hdr_cache={hdrs.get('cache-control')}")
+            else:
+                expected_url = f"https://sakimu.cn{route}"
+                if info["canonical"] != expected_url: errs.append(f"canonical={info['canonical']}!=={expected_url}")
+                if info["ogUrl"] != expected_url: errs.append(f"og_url={info['ogUrl']}!=={expected_url}")
             if errs:
                 failures.append(f"{vp_name} {route}: {', '.join(errs)}")
             else:
@@ -604,17 +634,23 @@ async function main() {
   }
   const { server, origin } = await startRuntimeServer()
   try {
+    const headerFailures = []
+    const assetRes = await fetch(`${origin}/assets/favicon.webp`)
+    if (assetRes.status !== 200 || assetRes.headers.get('cache-control') !== 'public, max-age=31536000, immutable') {
+      headerFailures.push(`asset header /assets/favicon.webp: status=${assetRes.status} cache=${assetRes.headers.get('cache-control')}`)
+    }
     const chromium = await loadNodePlaywright()
     const { checks, failures } = chromium
       ? await runWithNodePlaywright(chromium, origin)
       : await runWithPythonPlaywright(origin)
+    const allFailures = [...headerFailures, ...failures]
 
-    if (failures.length) {
-      console.error(`\nverify:runtime 失败（${failures.length} 项）：`)
-      for (const f of failures) console.error(`  ✗ ${f}`)
+    if (allFailures.length) {
+      console.error(`\nverify:runtime 失败（${allFailures.length} 项）：`)
+      for (const f of allFailures) console.error(`  ✗ ${f}`)
       process.exit(1)
     }
-    console.log(`\nverify:runtime 全部通过（${checks}/${checks} 路由×视口 + CSP/a11y/移动端菜单/Admin与Deposit交互）`)
+    console.log(`\nverify:runtime 全部通过（${checks}/${checks} 路由×视口 + _headers/canonical/CSP/a11y/移动端菜单/Admin与Deposit交互）`)
   } finally {
     await new Promise((resolve) => server.close(resolve))
   }
