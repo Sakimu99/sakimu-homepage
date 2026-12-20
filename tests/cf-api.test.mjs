@@ -125,6 +125,24 @@ describe('CF Pages Functions /api/* security & contract hardening', () => {
       assert.equal(res.headers.get('allow'), allow, `${method} ${path} Allow header`)
       assertApiSecurityHeaders(res)
     }
+
+    // OPTIONS preflight returns strict 405 + Allow without wildcard CORS
+    const optRes = await callApi('/api/deposit/orders', { method: 'OPTIONS', env })
+    assert.equal(optRes.status, 405)
+    assert.equal(optRes.headers.get('allow'), 'POST')
+    assert.equal(optRes.headers.get('access-control-allow-origin'), null)
+    assertApiSecurityHeaders(optRes)
+
+    // Non-JSON Content-Type (e.g. text/plain form CSRF) is rejected with 415
+    const csrfRes = await callApi('/api/deposit/orders', {
+      method: 'POST',
+      headers: { 'content-type': 'text/plain' },
+      body: JSON.stringify({ name: 'a', contact: '13800001111' }),
+      env,
+    })
+    assert.equal(csrfRes.status, 415)
+    assert.equal((await csrfRes.json()).code, 'UNSUPPORTED_MEDIA_TYPE')
+    assertApiSecurityHeaders(csrfRes)
   })
 
   it('enforces body size caps (413) on JSON endpoints and Alipay notify', async () => {

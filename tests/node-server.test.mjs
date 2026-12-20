@@ -124,6 +124,21 @@ describe('Node server/index.mjs security & edge parity', () => {
       assert.equal(res.headers.get('allow'), allow, `${method} ${route} Allow header`)
       assertApiSecurityHeaders(res)
     }
+
+    const optRes = await fetch(`${baseUrl}/api/deposit/orders`, { method: 'OPTIONS' })
+    assert.equal(optRes.status, 405)
+    assert.equal(optRes.headers.get('allow'), 'POST')
+    assert.equal(optRes.headers.get('access-control-allow-origin'), null)
+    assertApiSecurityHeaders(optRes)
+
+    const csrfRes = await fetch(`${baseUrl}/api/deposit/orders`, {
+      method: 'POST',
+      headers: { 'content-type': 'text/plain' },
+      body: JSON.stringify({ name: 'a', contact: '13800001111' }),
+    })
+    assert.equal(csrfRes.status, 415)
+    assert.equal((await csrfRes.json()).code, 'UNSUPPORTED_MEDIA_TYPE')
+    assertApiSecurityHeaders(csrfRes)
   })
 
   it('returns clean 413 for oversized payloads and 400 for malformed JSON / array JSON / invalid params', async () => {

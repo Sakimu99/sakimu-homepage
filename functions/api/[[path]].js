@@ -11,6 +11,7 @@ import {
   API_SECURITY_HEADERS,
   MAX_JSON_BYTES,
   MAX_NOTIFY_BYTES,
+  assertJsonContentType,
   parseAdminLimit,
   safeDecodeParam,
   sanitizeLogValue,
@@ -89,6 +90,7 @@ async function readBoundedBytes(request, maxBytes) {
 async function readJson(request) {
   const bytes = await readBoundedBytes(request, MAX_JSON_BYTES)
   if (bytes.byteLength === 0) return {}
+  assertJsonContentType(request.headers.get('content-type'), true)
   let text
   try {
     text = new TextDecoder('utf-8', { fatal: true }).decode(bytes)

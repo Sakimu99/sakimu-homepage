@@ -78,6 +78,18 @@ export function parseAdminLimit(rawLimit) {
   return Math.min(value, MAX_ADMIN_LIMIT)
 }
 
+/** 强制 JSON 接口仅接受 application/json（空请求体除外），阻断 text/plain 简单跨站表单 CSRF */
+export function assertJsonContentType(contentType, hasBody) {
+  if (!hasBody) return
+  const mime = String(contentType ?? '')
+    .split(';')[0]
+    .trim()
+    .toLowerCase()
+  if (mime !== 'application/json' && !mime.endsWith('+json')) {
+    throw new ApiError(415, 'UNSUPPORTED_MEDIA_TYPE', '请求体仅支持 application/json')
+  }
+}
+
 /** 清理日志字符串：剔除换行与控制字符，避免日志伪造 */
 export function sanitizeLogValue(value, maxLen = 160) {
   return String(value ?? '')

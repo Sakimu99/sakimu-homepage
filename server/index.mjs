@@ -17,6 +17,7 @@ import {
   MAX_JSON_BYTES,
   MAX_NOTIFY_BYTES,
   PAGE_SECURITY_HEADERS,
+  assertJsonContentType,
   isNoIndexPagePath,
   parseAdminLimit,
   sanitizeLogValue,
@@ -83,6 +84,20 @@ function textMethodNotAllowed(allow) {
 }
 
 const asyncRoute = (handler) => (req, res, next) => Promise.resolve(handler(req, res, next)).catch(next)
+
+function requireJsonContentType(req, _res, next) {
+  if (req.method === 'POST' || req.method === 'PUT' || req.method === 'PATCH') {
+    const declaredLen = Number(req.headers['content-length'])
+    const hasBody =
+      (Number.isFinite(declaredLen) && declaredLen > 0) || Boolean(req.headers['transfer-encoding'])
+    try {
+      assertJsonContentType(req.headers['content-type'], hasBody)
+    } catch (error) {
+      return next(error)
+    }
+  }
+  next()
+}
 
 function requireJsonObject(req, _res, next) {
   if (req.body !== undefined && req.body !== null && (typeof req.body !== 'object' || Array.isArray(req.body))) {
@@ -186,7 +201,7 @@ export function createApp({
   /* 前端接口                                                            */
   /* ------------------------------------------------------------------ */
 
-  app.use('/api', express.json({ limit: MAX_JSON_BYTES, strict: false }), requireJsonObject)
+  app.use('/api', requireJsonContentType, express.json({ limit: MAX_JSON_BYTES, strict: false }), requireJsonObject)
 
   const orderCreateLimiter = createRateLimiter({ limit: 10, windowMs: 60_000 })
   const orderSyncLimiter = createRateLimiter({ limit: 30, windowMs: 60_000 })

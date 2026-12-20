@@ -1,6 +1,7 @@
 import { Suspense, lazy, useEffect } from 'react'
 import { Routes, Route, useLocation } from 'react-router'
 import Home from './pages/Home'
+import RouteErrorBoundary from './components/RouteErrorBoundary'
 
 // 首页保持同步加载以保证首屏 LCP；其余次级页面与管理后台按路由懒加载，减小首屏 JS 体积
 const DepositResult = lazy(() => import('./pages/DepositResult'))
@@ -40,22 +41,26 @@ function HashScroll() {
 }
 
 export default function App() {
+  const { pathname } = useLocation()
+
   return (
     <>
       <HashScroll />
-      <Suspense fallback={<RouteFallback />}>
-        <Routes>
-          <Route path="/" element={<Home />} />
-          <Route path="/contact" element={<Contact />} />
-          <Route path="/services" element={<Services />} />
-          <Route path="/cases" element={<Cases />} />
-          <Route path="/legal/:kind" element={<Legal />} />
-          <Route path="/pay" element={<Pay />} />
-          <Route path="/deposit/result" element={<DepositResult />} />
-          <Route path="/deposit/admin" element={<Admin />} />
-          <Route path="*" element={<Home />} />
-        </Routes>
-      </Suspense>
+      <RouteErrorBoundary resetKey={pathname}>
+        <Suspense fallback={<RouteFallback />}>
+          <Routes>
+            <Route path="/" element={<Home />} />
+            <Route path="/contact" element={<Contact />} />
+            <Route path="/services" element={<Services />} />
+            <Route path="/cases" element={<Cases />} />
+            <Route path="/legal/:kind" element={<Legal />} />
+            <Route path="/pay" element={<Pay />} />
+            <Route path="/deposit/result" element={<DepositResult />} />
+            <Route path="/deposit/admin" element={<Admin />} />
+            <Route path="*" element={<Home />} />
+          </Routes>
+        </Suspense>
+      </RouteErrorBoundary>
     </>
   )
 }
