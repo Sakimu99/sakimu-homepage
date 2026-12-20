@@ -1,0 +1,39 @@
+# Cloudflare Pages 响应头配置
+# 注意：CF Pages 对同名响应头会拼接而非覆盖，因此 /* 只放安全头，
+# Cache-Control 与 X-Robots-Tag 仅在互不重叠的路径上声明。
+
+/*
+  Strict-Transport-Security: max-age=31536000
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+  X-Frame-Options: DENY
+  Permissions-Policy: camera=(), geolocation=(), microphone=(), payment=(), usb=()
+  Cross-Origin-Opener-Policy: same-origin-allow-popups
+  X-Permitted-Cross-Domain-Policies: none
+
+# Vite 产物带内容哈希，静态图片更换时请同时变更文件名
+/assets/*
+  Cache-Control: public, max-age=31536000, immutable
+
+# 运营后台与支付结果页不收录、不缓存
+/deposit/admin
+  X-Robots-Tag: noindex, nofollow
+  Cache-Control: no-store
+
+/deposit/admin/*
+  X-Robots-Tag: noindex, nofollow
+  Cache-Control: no-store
+
+/deposit/result
+  X-Robots-Tag: noindex, nofollow
+  Cache-Control: no-store
+
+/deposit/result/*
+  X-Robots-Tag: noindex, nofollow
+  Cache-Control: no-store
+
+/robots.txt
+  Cache-Control: public, max-age=3600, stale-while-revalidate=86400
+
+/sitemap.xml
+  Cache-Control: public, max-age=3600, stale-while-revalidate=86400

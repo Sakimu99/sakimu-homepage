@@ -14,7 +14,7 @@ import { spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
-const PORT = 8788
+const PORT = Number(process.env.CF_SELFTEST_PORT || 8788)
 const BASE = `http://127.0.0.1:${PORT}`
 const DEV_VARS = path.join(ROOT, '.dev.vars')
 const ADMIN_TOKEN = 'cf-selftest-token'
@@ -69,7 +69,7 @@ async function main() {
   fs.writeFileSync(
     DEV_VARS,
     [
-      'PUBLIC_BASE_URL=http://127.0.0.1:8788',
+      `PUBLIC_BASE_URL=http://127.0.0.1:${PORT}`,
       'ALIPAY_ENV=prod',
       'ALIPAY_APP_ID=2021000000000000',
       `ALIPAY_PRIVATE_KEY=${privateB64}`,

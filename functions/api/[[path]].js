@@ -8,10 +8,45 @@ import { createService } from '../../shared/service.js'
 import { ApiError } from '../../shared/errors.js'
 import { parseNotifyBody } from '../../shared/alipay-core.js'
 
-function json(data, status = 200) {
+const MAX_JSON_BYTES = 64 * 1024
+const MAX_NOTIFY_BYTES = 1024 * 1024
+const DEFAULT_ADMIN_LIMIT = 100
+const MAX_ADMIN_LIMIT = 500
+const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/
+
+const API_SECURITY_HEADERS = {
+  'x-content-type-options': 'nosniff',
+  'x-frame-options': 'DENY',
+  'referrer-policy': 'no-referrer',
+  'cache-control': 'no-store',
+  'x-robots-tag': 'noindex, nofollow',
+}
+
+function json(data, status = 200, extraHeaders = {}) {
   return new Response(JSON.stringify(data), {
     status,
-    headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
+    headers: {
+      'content-type': 'application/json; charset=utf-8',
+      ...API_SECURITY_HEADERS,
+      ...extraHeaders,
+    },
+  })
+}
+
+function textResponse(body, status = 200, extraHeaders = {}) {
+  return new Response(body, {
+    status,
+    headers: {
+      'content-type': 'text/plain; charset=utf-8',
+      ...API_SECURITY_HEADERS,
+      ...extraHeaders,
+    },
+  })
+}
+
+function methodNotAllowed(allow) {
+  return json({ ok: false, code: 'METHOD_NOT_ALLOWED', message: `仅支持 ${allow}` }, 405, {
+    allow,
   })
 }
 
@@ -19,14 +54,89 @@ function clientIp(request) {
   return request.headers.get('cf-connecting-ip') || request.headers.get('x-real-ip') || 'unknown'
 }
 
-async function readJson(request) {
-  const text = await request.text()
-  if (!text) return {}
+/**
+ * 按字节上限安全读取请求体：同时校验 Content-Length 与流式实际字节数，防止超大包打爆内存。
+ */
+async function readBoundedBytes(request, maxBytes) {
+  const declared = Number(request.headers.get('content-length'))
+  if (Number.isFinite(declared) && declared > maxBytes) {
+    throw new ApiError(413, 'PAYLOAD_TOO_LARGE', `请求体超过大小限制（最大 ${maxBytes} 字节）`)
+  }
+
+  if (!request.body) return new Uint8Array(0)
+  const reader = request.body.getReader()
+  const chunks = []
+  let total = 0
+
   try {
-    return JSON.parse(text)
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      total += value.byteLength
+      if (total > maxBytes) {
+        await reader.cancel()
+        throw new ApiError(413, 'PAYLOAD_TOO_LARGE', `请求体超过大小限制（最大 ${maxBytes} 字节）`)
+      }
+      chunks.push(value)
+    }
+  } finally {
+    reader.releaseLock()
+  }
+
+  const combined = new Uint8Array(total)
+  let offset = 0
+  for (const chunk of chunks) {
+    combined.set(chunk, offset)
+    offset += chunk.byteLength
+  }
+  return combined
+}
+
+async function readJson(request) {
+  const bytes = await readBoundedBytes(request, MAX_JSON_BYTES)
+  if (bytes.byteLength === 0) return {}
+  let text
+  try {
+    text = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
   } catch {
+    throw new ApiError(400, 'BAD_REQUEST', '请求体不是合法 UTF-8 编码')
+  }
+  try {
+    const parsed = JSON.parse(text)
+    if (parsed !== null && (typeof parsed !== 'object' || Array.isArray(parsed))) {
+      throw new ApiError(400, 'BAD_REQUEST', '请求体必须是 JSON 对象')
+    }
+    return parsed ?? {}
+  } catch (error) {
+    if (error instanceof ApiError) throw error
     throw new ApiError(400, 'BAD_REQUEST', '请求体不是合法 JSON')
   }
+}
+
+function safeDecodeParam(raw, label = '订单号') {
+  let decoded
+  try {
+    decoded = decodeURIComponent(raw)
+  } catch {
+    throw new ApiError(400, 'BAD_REQUEST', `${label}格式不正确`)
+  }
+  const trimmed = decoded.trim()
+  if (!trimmed || trimmed.length > 128 || CONTROL_CHAR_RE.test(trimmed)) {
+    throw new ApiError(400, 'BAD_REQUEST', `${label}格式不正确`)
+  }
+  return trimmed
+}
+
+function parseAdminLimit(rawLimit) {
+  if (rawLimit === null || rawLimit === '') return DEFAULT_ADMIN_LIMIT
+  if (!/^\d+$/.test(rawLimit)) {
+    throw new ApiError(400, 'BAD_REQUEST', 'limit 必须是正整数')
+  }
+  const value = Number(rawLimit)
+  if (!Number.isSafeInteger(value) || value < 1) {
+    throw new ApiError(400, 'BAD_REQUEST', 'limit 必须是正整数')
+  }
+  return Math.min(value, MAX_ADMIN_LIMIT)
 }
 
 export async function onRequest(context) {
@@ -42,26 +152,27 @@ export async function onRequest(context) {
   try {
     /* ---------------- 支付宝回调 ---------------- */
     if (path === '/api/alipay/notify') {
-      if (method !== 'POST') return new Response('method not allowed', { status: 405 })
-      const body = await request.arrayBuffer()
-      const { params, charset } = parseNotifyBody(body, request.headers.get('content-type') || '')
+      if (method !== 'POST') return textResponse('method not allowed', 405, { allow: 'POST' })
+      const bytes = await readBoundedBytes(request, MAX_NOTIFY_BYTES)
+      const { params, charset } = parseNotifyBody(bytes.buffer, request.headers.get('content-type') || '')
       try {
         const result = await service.handleNotify(params)
         if (!result.ok) {
           console.warn(
             `[notify] rejected: ${result.reason} ${result.message} out_trade_no=${params.out_trade_no} trade_status=${params.trade_status} charset=${charset}`,
           )
-          return new Response('failure', { status: 200, headers: { 'content-type': 'text/plain' } })
+          return textResponse('failure', 200)
         }
         console.log(`[notify] ok ${params.out_trade_no} ${params.trade_status} ip=${clientIp(request)}`)
-        return new Response('success', { status: 200, headers: { 'content-type': 'text/plain' } })
+        return textResponse('success', 200)
       } catch (error) {
         console.error('[notify] error', error?.message ?? error)
-        return new Response('failure', { status: 200, headers: { 'content-type': 'text/plain' } })
+        return textResponse('failure', 200)
       }
     }
 
     if (path === '/api/alipay/return') {
+      if (method !== 'GET') return methodNotAllowed('GET')
       const outTradeNo = url.searchParams.get('out_trade_no') || ''
       const target = new URL(`${config.baseUrl}/deposit/result`)
       if (outTradeNo) {
@@ -75,27 +186,38 @@ export async function onRequest(context) {
       } else {
         target.searchParams.set('status', 'UNKNOWN')
       }
-      return Response.redirect(target.toString(), 302)
+      return new Response(null, {
+        status: 302,
+        headers: {
+          location: target.toString(),
+          ...API_SECURITY_HEADERS,
+        },
+      })
     }
 
     /* ---------------- 前端接口 ---------------- */
     if (path === '/api/health') {
-      return json({
+      if (method !== 'GET' && method !== 'HEAD') return methodNotAllowed('GET, HEAD')
+      const payload = {
         ok: true,
         alipay_ready: service.alipayReady,
         env: config.alipay.env,
         deposit_amount: config.deposit.amount,
         runtime: 'cloudflare-pages',
         time: new Date().toISOString(),
-      })
+      }
+      return method === 'HEAD'
+        ? new Response(null, { status: 200, headers: { 'content-type': 'application/json; charset=utf-8', ...API_SECURITY_HEADERS } })
+        : json(payload)
     }
 
     if (path === '/api/deposit/config') {
+      if (method !== 'GET') return methodNotAllowed('GET')
       return json({ ok: true, ...service.depositConfig() })
     }
 
     if (path === '/api/deposit/orders') {
-      if (method !== 'POST') return json({ ok: false, code: 'METHOD_NOT_ALLOWED', message: '请用 POST' }, 405)
+      if (method !== 'POST') return methodNotAllowed('POST')
       const body = await readJson(request)
       const result = await service.createDepositOrder(body, {
         userAgent: request.headers.get('user-agent') || '',
@@ -105,12 +227,13 @@ export async function onRequest(context) {
 
     const orderMatch = /^\/api\/deposit\/orders\/([^/]+)(\/sync)?$/.exec(path)
     if (orderMatch) {
-      const outTradeNo = decodeURIComponent(orderMatch[1])
+      const outTradeNo = safeDecodeParam(orderMatch[1], '订单号')
       if (orderMatch[2]) {
-        if (method !== 'POST') return json({ ok: false, code: 'METHOD_NOT_ALLOWED', message: '请用 POST' }, 405)
+        if (method !== 'POST') return methodNotAllowed('POST')
         const { order } = await service.syncOrder(outTradeNo)
         return json({ ok: true, order })
       }
+      if (method !== 'GET') return methodNotAllowed('GET')
       const order = await service.findPublicOrder(outTradeNo)
       return json({ ok: true, order })
     }
@@ -120,14 +243,16 @@ export async function onRequest(context) {
       service.requireAdmin(request.headers.get('x-admin-token'))
 
       if (path === '/api/admin/orders') {
+        if (method !== 'GET') return methodNotAllowed('GET')
         const status = url.searchParams.get('status') || undefined
-        const limit = Number(url.searchParams.get('limit') || 100)
+        const limit = parseAdminLimit(url.searchParams.get('limit'))
         return json({ ok: true, ...(await service.adminOrders({ status, limit })) })
       }
 
       const adminOrder = /^\/api\/admin\/orders\/([^/]+)\/(sync|close|refund)$/.exec(path)
       if (adminOrder) {
-        const outTradeNo = decodeURIComponent(adminOrder[1])
+        if (method !== 'POST') return methodNotAllowed('POST')
+        const outTradeNo = safeDecodeParam(adminOrder[1], '订单号')
         const action = adminOrder[2]
         if (action === 'sync') {
           return json({ ok: true, ...(await service.syncOrder(outTradeNo)) })
@@ -140,19 +265,21 @@ export async function onRequest(context) {
       }
 
       if (path === '/api/admin/refund-query') {
+        if (method !== 'GET') return methodNotAllowed('GET')
         const outTradeNo = url.searchParams.get('out_trade_no') || ''
         const outRequestNo = url.searchParams.get('out_request_no') || ''
         return json({ ok: true, refund: await service.queryRefund(outTradeNo, outRequestNo) })
       }
 
       if (path === '/api/admin/bill') {
+        if (method !== 'GET') return methodNotAllowed('GET')
         const billType = url.searchParams.get('type') || 'trade'
         const billDate = url.searchParams.get('date') || ''
         return json({ ok: true, ...(await service.billDownloadUrl({ billType, billDate })) })
       }
     }
 
-    return json({ ok: false, code: 'NOT_FOUND', message: `接口不存在：${url.pathname}` }, 404)
+    return json({ ok: false, code: 'NOT_FOUND', message: '接口不存在' }, 404)
   } catch (error) {
     if (error instanceof ApiError) {
       return json({ ok: false, code: error.code, message: error.message, detail: error.detail }, error.status)

@@ -78,6 +78,17 @@ function pushEvent(order, type, message, extra = {}) {
   return order
 }
 
+function safeTokenEqual(actual, expected) {
+  const a = String(actual ?? '')
+  const b = String(expected ?? '')
+  const maxLen = Math.max(a.length, b.length)
+  let mismatch = a.length ^ b.length
+  for (let i = 0; i < maxLen; i += 1) {
+    mismatch |= (a.charCodeAt(i) || 0) ^ (b.charCodeAt(i) || 0)
+  }
+  return mismatch === 0
+}
+
 /* ------------------------------ 服务工厂 ------------------------------ */
 
 export function createService(ctx) {
@@ -430,7 +441,7 @@ export function createService(ctx) {
 
   function requireAdmin(token) {
     if (!config.adminToken) throw unavailable('后台未启用：请设置 ADMIN_TOKEN')
-    if (String(token ?? '') !== config.adminToken) {
+    if (!safeTokenEqual(token, config.adminToken)) {
       throw new ApiError(401, 'UNAUTHORIZED', '后台口令不正确')
     }
   }
