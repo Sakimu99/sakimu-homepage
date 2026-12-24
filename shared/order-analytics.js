@@ -810,3 +810,166 @@ export function evaluateAdminOrderAnomalies(orders = [], options = {}) {
     },
   }
 }
+
+const UTC_PLUS_8_OFFSET_MS = 8 * MS_PER_HOUR
+const MS_PER_WEEK = 7 * MS_PER_DAY
+
+export const ORDER_AGING_BUCKET_DEFS = Object.freeze([
+  Object.freeze({ id: 'under_1h', label: '< 1h', tone: 'fresh' }),
+  Object.freeze({ id: '1h_to_24h', label: '1–24h', tone: 'normal' }),
+  Object.freeze({ id: '24h_to_72h', label: '24–72h', tone: 'warn' }),
+  Object.freeze({ id: 'over_72h', label: '> 72h', tone: 'critical' }),
+])
+
+function startOfWeekMondayUtc8(refMs) {
+  const shifted = new Date(refMs + UTC_PLUS_8_OFFSET_MS)
+  const day = shifted.getUTCDay() // 0=Sun..6=Sat
+  const diffToMonday = day === 0 ? 6 : day - 1
+  const mondayUtc8Ms = Date.UTC(
+    shifted.getUTCFullYear(),
+    shifted.getUTCMonth(),
+    shifted.getUTCDate() - diffToMonday,
+    0,
+    0,
+    0,
+    0,
+  )
+  return mondayUtc8Ms - UTC_PLUS_8_OFFSET_MS
+}
+
+function formatWeekStartUtc8(weekStartMs) {
+  const shifted = new Date(weekStartMs + UTC_PLUS_8_OFFSET_MS)
+  const yyyy = shifted.getUTCFullYear()
+  const mm = String(shifted.getUTCMonth() + 1).padStart(2, '0')
+  const dd = String(shifted.getUTCDate()).padStart(2, '0')
+  return {
+    weekStart: `${yyyy}-${mm}-${dd}`,
+    label: `${mm}/${dd}`,
+  }
+}
+
+/**
+ * 统计待支付订单 4 桶互斥 SLA 账龄分布（< 1h / 1–24h / 24–72h / > 72h，总和严格等于待支付总数）
+ * 与近 6 个自然周（周一为始，UTC+8）订单数、已付数、转化率及精确整数分净实收趋势。
+ */
+export function computeOrderAgingBucketsAndWeeklyTrend(orders = [], options = {}) {
+  const list = Array.isArray(orders) ? orders.filter((o) => o && typeof o === 'object') : []
+  const refNow = typeof options.nowMs === 'number' && Number.isFinite(options.nowMs) ? options.nowMs : Date.now()
+  const rawWeeks = options.weeks
+  const weekCount =
+    typeof rawWeeks === 'number' && Number.isFinite(rawWeeks) && rawWeeks > 0
+      ? Math.min(12, Math.trunc(rawWeeks))
+      : 6
+
+  const agingAcc = ORDER_AGING_BUCKET_DEFS.map((def) => ({
+    id: def.id,
+    label: def.label,
+    tone: def.tone,
+    count: 0,
+    pendingCents: 0,
+  }))
+
+  let totalPending = 0
+  let totalPendingCents = 0
+
+  const currentWeekStart = startOfWeekMondayUtc8(refNow)
+  const firstWeekStart = currentWeekStart - (weekCount - 1) * MS_PER_WEEK
+  const lastWeekEnd = currentWeekStart + MS_PER_WEEK
+
+  const weekAcc = Array.from({ length: weekCount }, (_, idx) => {
+    const startMs = firstWeekStart + idx * MS_PER_WEEK
+    const meta = formatWeekStartUtc8(startMs)
+    return {
+      weekStart: meta.weekStart,
+      label: meta.label,
+      startMs,
+      totalOrders: 0,
+      paidCount: 0,
+      grossPaidCents: 0,
+      refundedCents: 0,
+    }
+  })
+
+  for (const order of list) {
+    const createdMs =
+      typeof order.created_at === 'string' && order.created_at ? Date.parse(order.created_at) : Number.NaN
+    const amountCents = toSafeAmountCents(order.amount)
+
+    if (order.status === 'PENDING') {
+      totalPending += 1
+      totalPendingCents += amountCents
+      const ageHours = Number.isFinite(createdMs) ? Math.max(0, (refNow - createdMs) / MS_PER_HOUR) : 0
+      let bucketIdx = 0
+      if (ageHours >= 72) bucketIdx = 3
+      else if (ageHours >= 24) bucketIdx = 2
+      else if (ageHours >= 1) bucketIdx = 1
+      agingAcc[bucketIdx].count += 1
+      agingAcc[bucketIdx].pendingCents += amountCents
+    }
+
+    if (Number.isFinite(createdMs) && createdMs >= firstWeekStart && createdMs < lastWeekEnd) {
+      const weekIdx = Math.floor((createdMs - firstWeekStart) / MS_PER_WEEK)
+      if (weekIdx >= 0 && weekIdx < weekAcc.length) {
+        const w = weekAcc[weekIdx]
+        w.totalOrders += 1
+        if (PAID_GROSS_STATUSES.has(order.status)) {
+          const refCents = rawRefundedCentsOf(order, amountCents)
+          w.paidCount += 1
+          w.grossPaidCents += amountCents
+          w.refundedCents += refCents
+        }
+      }
+    }
+  }
+
+  const maxAgingCount = Math.max(1, ...agingAcc.map((b) => b.count))
+  const agingBuckets = agingAcc.map((b) => ({
+    id: b.id,
+    label: b.label,
+    tone: b.tone,
+    count: b.count,
+    sharePct: totalPending > 0 ? Number(((b.count / totalPending) * 100).toFixed(1)) : 0,
+    barPct: b.count > 0 ? Math.max(6, Math.round((b.count / maxAgingCount) * 100)) : 0,
+    pendingCents: b.pendingCents,
+    pendingAmount: (b.pendingCents / 100).toFixed(2),
+  }))
+
+  const weeksRaw = weekAcc.map((w) => {
+    const netPaidCents = Math.max(0, w.grossPaidCents - w.refundedCents)
+    return {
+      weekStart: w.weekStart,
+      label: w.label,
+      totalOrders: w.totalOrders,
+      paidCount: w.paidCount,
+      conversionPct: w.totalOrders > 0 ? Number(((w.paidCount / w.totalOrders) * 100).toFixed(1)) : 0,
+      grossPaidCents: w.grossPaidCents,
+      refundedCents: w.refundedCents,
+      netPaidCents,
+      netPaidAmount: (netPaidCents / 100).toFixed(2),
+    }
+  })
+
+  const maxWeekOrders = Math.max(1, ...weeksRaw.map((w) => w.totalOrders))
+  const weeks = weeksRaw.map((w) => ({
+    ...w,
+    barPct: w.totalOrders > 0 ? Math.max(8, Math.round((w.totalOrders / maxWeekOrders) * 100)) : 0,
+  }))
+
+  let totalWindowOrders = 0
+  let totalWindowNetCents = 0
+  for (const w of weeks) {
+    totalWindowOrders += w.totalOrders
+    totalWindowNetCents += w.netPaidCents
+  }
+
+  return {
+    totalPending,
+    totalPendingCents,
+    totalPendingAmount: (totalPendingCents / 100).toFixed(2),
+    agingBuckets,
+    weeks,
+    totalWindowOrders,
+    totalWindowNetCents,
+    totalWindowNetAmount: (totalWindowNetCents / 100).toFixed(2),
+  }
+}

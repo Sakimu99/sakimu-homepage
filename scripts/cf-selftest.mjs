@@ -10,6 +10,7 @@
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import net from 'node:net'
+import os from 'node:os'
 import path from 'node:path'
 import { spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
@@ -99,10 +100,11 @@ async function main() {
     'utf8',
   )
 
+  const persistDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sakimu-cf-selftest-'))
   const wranglerBin = path.join(ROOT, 'node_modules', 'wrangler', 'bin', 'wrangler.js')
   const child = spawn(
     process.execPath,
-    [wranglerBin, 'pages', 'dev', 'dist', '--port', String(PORT), '--ip', '127.0.0.1'],
+    [wranglerBin, 'pages', 'dev', 'dist', '--port', String(PORT), '--ip', '127.0.0.1', '--persist-to', persistDir],
     { cwd: ROOT, env: { ...process.env, CI: '1', WRANGLER_SEND_METRICS: 'false' }, stdio: ['ignore', 'pipe', 'pipe'] },
   )
 
@@ -266,9 +268,14 @@ async function main() {
     throw error
   } finally {
     child.kill()
-    await new Promise((resolve) => setTimeout(resolve, 500))
+    await new Promise((resolve) => setTimeout(resolve, 600))
     if (failed > 0 || startupFailed) console.error('\n----- wrangler 输出（末尾）-----\n' + log.slice(-2500))
     fs.rmSync(DEV_VARS, { force: true })
+    try {
+      fs.rmSync(persistDir, { recursive: true, force: true })
+    } catch {
+      /* 忽略 Windows 进程句柄延迟释放 */
+    }
   }
 
   console.log(`\n结果：通过 ${passed} 项，失败 ${failed} 项`)

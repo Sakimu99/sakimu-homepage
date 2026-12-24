@@ -53,6 +53,7 @@ import {
   buildFilteredOrdersCsv,
   computeConversionLatencyAndTierFunnel,
   computeFilteredShareSummary,
+  computeOrderAgingBucketsAndWeeklyTrend,
   computePeriodComparison,
   computeProjectTypeBreakdown,
   computeRefundAndNetMetrics,
@@ -477,6 +478,10 @@ export default function Admin() {
   )
   const orderAnomalies = useMemo(
     () => evaluateAdminOrderAnomalies(orders, { stalePendingHours: ORDER_AGING_WARN_HOURS, nowMs }),
+    [orders, nowMs],
+  )
+  const agingAndWeekly = useMemo(
+    () => computeOrderAgingBucketsAndWeeklyTrend(orders, { nowMs, weeks: 6 }),
     [orders, nowMs],
   )
   const detailLifecycle = useMemo(
@@ -1083,6 +1088,84 @@ export default function Admin() {
                     <div className="mt-0.5 text-[11px] text-[#8b8fd0]">
                       上期：{periodCompare.prior.conversionPct.toFixed(1)}%
                     </div>
+                  </div>
+                </div>
+              </section>
+            )}
+
+            {orders.length > 0 && (
+              <section
+                aria-label="待支付账龄分布与近 6 周商单趋势"
+                data-admin-aging-weekly
+                className="mt-4 grid gap-4 lg:grid-cols-2"
+              >
+                <div
+                  data-admin-aging-buckets
+                  className="min-w-0 rounded-3xl border border-pink-100 bg-white p-4 shadow-sm sm:p-5"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h2 className="text-xs font-black tracking-wide text-[#2e3060]">
+                      待支付订单 SLA 账龄分布（4 桶）
+                    </h2>
+                    <span className="font-mono text-[11px] font-semibold text-[#8b8fd0]">
+                      待付 {agingAndWeekly.totalPending} 笔 · ¥{agingAndWeekly.totalPendingAmount}
+                    </span>
+                  </div>
+                  <div className="mt-3 space-y-2.5">
+                    {agingAndWeekly.agingBuckets.map((bucket) => (
+                      <div key={bucket.id} data-aging-bucket={bucket.id} className="space-y-1">
+                        <div className="flex items-center justify-between gap-2 text-xs">
+                          <span className="font-semibold text-[#2e3060]">{bucket.label}</span>
+                          <span className="font-mono text-[11px] text-[#6b6e9e]">
+                            {bucket.count} 笔 ({bucket.sharePct.toFixed(1)}%) · ¥{bucket.pendingAmount}
+                          </span>
+                        </div>
+                        <div className="h-1.5 w-full overflow-hidden rounded-full bg-pink-100">
+                          <div
+                            className={`h-full rounded-full ${
+                              bucket.tone === 'critical'
+                                ? 'bg-rose-500'
+                                : bucket.tone === 'warn'
+                                  ? 'bg-amber-500'
+                                  : 'bg-[#f27dab]'
+                            }`}
+                            style={{ width: `${bucket.barPct}%` }}
+                          />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                <div
+                  data-admin-weekly-trend
+                  className="min-w-0 rounded-3xl border border-pink-100 bg-white p-4 shadow-sm sm:p-5"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h2 className="text-xs font-black tracking-wide text-[#2e3060]">
+                      近 6 个自然周商单趋势
+                    </h2>
+                    <span className="font-mono text-[11px] font-semibold text-[#8b8fd0]">
+                      {agingAndWeekly.totalWindowOrders} 单 · 净收 ¥{agingAndWeekly.totalWindowNetAmount}
+                    </span>
+                  </div>
+                  <div className="mt-3 space-y-2">
+                    {agingAndWeekly.weeks.map((week) => (
+                      <div key={week.weekStart} data-weekly-bucket={week.weekStart} className="space-y-1">
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                          <span className="font-mono font-semibold text-[#2e3060]">{week.label} 周</span>
+                          <span className="font-mono text-[11px] text-[#6b6e9e]">
+                            {week.totalOrders} 单 / 已付 {week.paidCount} ({week.conversionPct.toFixed(1)}%) · 净 ¥{week.netPaidAmount}
+                          </span>
+                        </div>
+                        <div className="h-1.5 w-full overflow-hidden rounded-full bg-purple-100">
+                          <div
+                            className="h-full rounded-full bg-[#8b5fbf]"
+                            style={{ width: `${week.barPct}%` }}
+                          />
+                        </div>
+                      </div>
+                    ))}
                   </div>
                 </div>
               </section>

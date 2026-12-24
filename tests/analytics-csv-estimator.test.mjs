@@ -39,6 +39,16 @@ import {
   sanitizeBriefText,
 } from '../shared/brief.js'
 import {
+  BRIEF_DRAFT_STORAGE_KEY,
+  MAX_BRIEF_DRAFT_BYTES,
+  clearBriefDraft,
+  parseBriefDraft,
+  readBriefDraft,
+  resolveInitialBriefState,
+  serializeBriefDraft,
+  writeBriefDraft,
+} from '../shared/brief-draft.js'
+import {
   MAX_CASE_COMPARE,
   buildCaseComparisonMatrix,
   buildCompareContactHref,
@@ -53,6 +63,7 @@ import {
   buildOrdersCsv,
   computeConversionLatencyAndTierFunnel,
   computeFilteredShareSummary,
+  computeOrderAgingBucketsAndWeeklyTrend,
   computePeriodComparison,
   computeProjectTypeBreakdown,
   computeRefundAndNetMetrics,
@@ -1315,5 +1326,147 @@ describe('case-study & admin order filter helpers', () => {
     assert.equal(badCat.activeCategory, '全部')
     assert.equal(badCat.matchedCount, 1)
     assert.equal(filterServiceDeliverables(SERVICE_DELIVERABLE_MATRIX, { query: 'zzzznomatch' }).matchedCount, 0)
+  })
+
+  it('persists /contact brief drafts safely (<= 8 KiB, corrupt JSON fallback, throwing storage guard, URL deep-link precedence)', () => {
+    const store = new Map()
+    const memStorage = {
+      getItem: (k) => (store.has(k) ? store.get(k) : null),
+      setItem: (k, v) => store.set(k, String(v)),
+      removeItem: (k) => store.delete(k),
+    }
+
+    const saved = writeBriefDraft(
+      {
+        projectType: '小程序',
+        scale: '企业定制 / 多端集成',
+        timeline: '越快越好 (2 周内)',
+        budget: '¥3万以上 / 按模块评估',
+        goal: '  需要预约\x00与会员系统\n多门店  ',
+        reference: 'https://sakimu.cn\t参考',
+      },
+      memStorage,
+      1766620800000,
+    )
+    assert.equal(saved, true)
+    assert.ok(store.has(BRIEF_DRAFT_STORAGE_KEY))
+    assert.ok(new TextEncoder().encode(store.get(BRIEF_DRAFT_STORAGE_KEY)).byteLength <= MAX_BRIEF_DRAFT_BYTES)
+
+    const loaded = readBriefDraft(memStorage)
+    assert.ok(loaded)
+    assert.equal(loaded.projectType, '小程序')
+    assert.equal(loaded.goal, '需要预约与会员系统 多门店')
+    assert.equal(loaded.reference, 'https://sakimu.cn参考')
+
+    // URL deep-link ALWAYS wins over saved local draft; absent URL preset restores local draft
+    const deepPreset = parseBriefDeepLink('?brief_type=%E7%AE%A1%E7%90%86%E7%B3%BB%E7%BB%9F&brief_goal=%E6%9D%A5%E8%87%AA%E6%A1%88%E4%BE%8B')
+    const fromDeepLink = resolveInitialBriefState(deepPreset, loaded)
+    assert.equal(fromDeepLink.source, 'deeplink')
+    assert.equal(fromDeepLink.projectType, '管理系统')
+    assert.equal(fromDeepLink.goal, '来自案例')
+    assert.equal(fromDeepLink.restoredDraft, false)
+
+    const emptyPreset = parseBriefDeepLink('')
+    const fromDraft = resolveInitialBriefState(emptyPreset, loaded)
+    assert.equal(fromDraft.source, 'draft')
+    assert.equal(fromDraft.projectType, '小程序')
+    assert.equal(fromDraft.restoredDraft, true)
+
+    // Oversized (> 8 KiB), corrupt JSON, wrong version, and __proto__ rejected/sanitized safely
+    assert.equal(parseBriefDraft('{broken'), null)
+    assert.equal(parseBriefDraft('{"version":99,"projectType":"小程序"}'), null)
+    assert.equal(parseBriefDraft('{"goal":"' + 'a'.repeat(MAX_BRIEF_DRAFT_BYTES + 10) + '"}'), null)
+    const protoDraft = parseBriefDraft('{"projectType":"小程序","__proto__":{"polluted":true}}')
+    assert.equal(protoDraft?.projectType, '小程序')
+    assert.equal({}.polluted, undefined)
+
+    // Serialized draft strictly capped <= 8 KiB even on extreme inputs
+    const bigSerialized = serializeBriefDraft({ goal: '汉'.repeat(5000), reference: '例'.repeat(5000) })
+    assert.ok(new TextEncoder().encode(bigSerialized).byteLength <= MAX_BRIEF_DRAFT_BYTES)
+
+    // Throwing/restricted storage never throws
+    const brokenStorage = {
+      getItem: () => {
+        throw new Error('SecurityError')
+      },
+      setItem: () => {
+        throw new Error('QuotaExceededError')
+      },
+      removeItem: () => {
+        throw new Error('SecurityError')
+      },
+    }
+    assert.equal(readBriefDraft(brokenStorage), null)
+    assert.equal(writeBriefDraft({ projectType: '小程序' }, brokenStorage), false)
+    assert.equal(clearBriefDraft(brokenStorage), false)
+
+    assert.equal(clearBriefDraft(memStorage), true)
+    assert.equal(readBriefDraft(memStorage), null)
+  })
+
+  it('computes mutually exclusive 4-bucket pending SLA aging (sum === totalPending) and 6-week integer-cent net order trend', () => {
+    const refNow = Date.parse('2026-12-25T12:00:00.000Z') // Friday 20:00 UTC+8
+    const empty = computeOrderAgingBucketsAndWeeklyTrend([], { nowMs: refNow })
+    assert.equal(empty.totalPending, 0)
+    assert.equal(empty.agingBuckets.length, 4)
+    assert.equal(empty.agingBuckets.reduce((s, b) => s + b.count, 0), 0)
+    assert.equal(empty.weeks.length, 6)
+    assert.equal(empty.totalWindowOrders, 0)
+    assert.equal(empty.totalWindowNetCents, 0)
+
+    const orders = [
+      // 4 PENDING orders spanning all 4 mutually exclusive aging buckets
+      { status: 'PENDING', amount: '5.00', created_at: '2026-12-25T11:30:00.000Z' }, // 0.5h -> under_1h
+      { status: 'PENDING', amount: '5.00', created_at: '2026-12-25T02:00:00.000Z' }, // 10h -> 1h_to_24h
+      { status: 'PENDING', amount: '5.00', created_at: '2026-12-23T12:00:00.000Z' }, // 48h -> 24h_to_72h
+      { status: 'PENDING', amount: '5.00', created_at: '2026-12-20T00:00:00.000Z' }, // >72h -> over_72h
+      // Paid & partially refunded orders in current week & prior week (integer-cent exactness)
+      { status: 'PAID', amount: '0.10', created_at: '2026-12-24T10:00:00.000Z' }, // +10c current week
+      {
+        status: 'PARTIALLY_REFUNDED',
+        amount: '10.00',
+        refunded_amount: '3.25',
+        created_at: '2026-12-23T10:00:00.000Z',
+      }, // +675c current week
+      {
+        status: 'REFUNDED',
+        amount: '5.00',
+        refunded_amount: '5.00',
+        created_at: '2026-12-16T08:00:00.000Z',
+      }, // +0c net prior week
+      { status: 'PAID', amount: '2.50', created_at: '2026-12-15T08:00:00.000Z' }, // +250c prior week
+      { status: 'CLOSED', amount: '5.00', created_at: '2026-12-24T12:00:00.000Z' }, // non-pending excluded from aging
+    ]
+
+    const rep = computeOrderAgingBucketsAndWeeklyTrend(orders, { nowMs: refNow, weeks: 6 })
+    assert.equal(rep.totalPending, 4)
+    assert.equal(rep.totalPendingCents, 2000)
+    assert.equal(rep.totalPendingAmount, '20.00')
+    assert.deepEqual(
+      rep.agingBuckets.map((b) => [b.id, b.count, b.sharePct]),
+      [
+        ['under_1h', 1, 25],
+        ['1h_to_24h', 1, 25],
+        ['24h_to_72h', 1, 25],
+        ['over_72h', 1, 25],
+      ],
+    )
+    assert.equal(rep.agingBuckets.reduce((s, b) => s + b.count, 0), rep.totalPending)
+
+    assert.equal(rep.weeks.length, 6)
+    const currentWeek = rep.weeks[5]
+    const priorWeek = rep.weeks[4]
+    assert.equal(currentWeek.weekStart, '2026-12-21')
+    assert.equal(currentWeek.totalOrders, 6) // 3 pending + 1 paid + 1 partial refund + 1 closed
+    assert.equal(currentWeek.paidCount, 2)
+    assert.equal(currentWeek.netPaidCents, 685)
+    assert.equal(currentWeek.netPaidAmount, '6.85')
+    assert.equal(priorWeek.weekStart, '2026-12-14')
+    assert.equal(priorWeek.totalOrders, 3) // 1 over_72h pending (12-20) + 1 refunded (12-16) + 1 paid (12-15)
+    assert.equal(priorWeek.paidCount, 2)
+    assert.equal(priorWeek.netPaidCents, 250)
+    assert.equal(priorWeek.netPaidAmount, '2.50')
+    assert.equal(rep.totalWindowNetCents, 935)
+    assert.equal(rep.totalWindowNetAmount, '9.35')
   })
 })

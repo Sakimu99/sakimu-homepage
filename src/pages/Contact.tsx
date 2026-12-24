@@ -34,6 +34,12 @@ import {
   parseBriefDeepLink,
   type BriefDeepLinkPreset,
 } from '../../shared/brief.js'
+import {
+  clearBriefDraft,
+  readBriefDraft,
+  resolveInitialBriefState,
+  writeBriefDraft,
+} from '../../shared/brief-draft.js'
 
 async function copyTextFallback(text: string): Promise<boolean> {
   try {
@@ -74,14 +80,25 @@ function BriefBuilderSection({ preset }: { preset: BriefDeepLinkPreset }) {
   const activeBlobUrlsRef = useRef<Set<string>>(new Set())
   const mountedRef = useRef(true)
 
-  const [briefType, setBriefType] = useState<string>(preset.projectType ?? BRIEF_PROJECT_TYPES[3].value)
-  const [briefScale, setBriefScale] = useState<string>(preset.scale ?? BRIEF_SCALES[1])
-  const [briefTimeline, setBriefTimeline] = useState<string>(preset.timeline ?? BRIEF_TIMELINES[1])
-  const [briefBudget, setBriefBudget] = useState<string>(preset.budget ?? BRIEF_BUDGETS[1])
-  const [briefGoal, setBriefGoal] = useState(preset.goal)
-  const [briefRef, setBriefRef] = useState(preset.reference)
+  const initialState = useMemo(
+    () => resolveInitialBriefState(preset, preset.hasPreset ? null : readBriefDraft()),
+    [preset],
+  )
+  const [briefType, setBriefType] = useState<string>(initialState.projectType)
+  const [briefScale, setBriefScale] = useState<string>(initialState.scale)
+  const [briefTimeline, setBriefTimeline] = useState<string>(initialState.timeline)
+  const [briefBudget, setBriefBudget] = useState<string>(initialState.budget)
+  const [briefGoal, setBriefGoal] = useState(initialState.goal)
+  const [briefRef, setBriefRef] = useState(initialState.reference)
   const [briefStatus, setBriefStatus] = useState('')
-  const [showPrefillNotice, setShowPrefillNotice] = useState(preset.hasPreset)
+  const [showPrefillNotice, setShowPrefillNotice] = useState(initialState.hasPreset)
+  const [draftState, setDraftState] = useState<'none' | 'restored' | 'saved'>(
+    initialState.restoredDraft ? 'restored' : 'none',
+  )
+  const [hasSavedDraft, setHasSavedDraft] = useState<boolean>(
+    () => initialState.restoredDraft || Boolean(readBriefDraft()),
+  )
+  const userEditedRef = useRef(false)
 
   useEffect(() => {
     mountedRef.current = true
@@ -93,6 +110,52 @@ function BriefBuilderSection({ preset }: { preset: BriefDeepLinkPreset }) {
       blobUrls.clear()
     }
   }, [])
+
+  useEffect(() => {
+    if (!userEditedRef.current) return
+    const saved = writeBriefDraft({
+      projectType: briefType,
+      scale: briefScale,
+      timeline: briefTimeline,
+      budget: briefBudget,
+      goal: briefGoal,
+      reference: briefRef,
+    })
+    if (saved) {
+      setHasSavedDraft(true)
+      setDraftState('saved')
+    }
+  }, [briefType, briefScale, briefTimeline, briefBudget, briefGoal, briefRef])
+
+  function updateBriefType(value: string) {
+    userEditedRef.current = true
+    setBriefType(value)
+  }
+
+  function updateBriefScale(value: string) {
+    userEditedRef.current = true
+    setBriefScale(value)
+  }
+
+  function updateBriefTimeline(value: string) {
+    userEditedRef.current = true
+    setBriefTimeline(value)
+  }
+
+  function updateBriefBudget(value: string) {
+    userEditedRef.current = true
+    setBriefBudget(value)
+  }
+
+  function updateBriefGoal(value: string) {
+    userEditedRef.current = true
+    setBriefGoal(value)
+  }
+
+  function updateBriefRef(value: string) {
+    userEditedRef.current = true
+    setBriefRef(value)
+  }
 
   const brief = useMemo(
     () =>
@@ -167,6 +230,7 @@ function BriefBuilderSection({ preset }: { preset: BriefDeepLinkPreset }) {
   }
 
   function handleResetBrief() {
+    userEditedRef.current = false
     setBriefType(BRIEF_PROJECT_TYPES[3].value)
     setBriefScale(BRIEF_SCALES[1])
     setBriefTimeline(BRIEF_TIMELINES[1])
@@ -175,6 +239,25 @@ function BriefBuilderSection({ preset }: { preset: BriefDeepLinkPreset }) {
     setBriefRef('')
     setBriefStatus('')
     setShowPrefillNotice(false)
+  }
+
+  function handleClearLocalDraft() {
+    userEditedRef.current = false
+    clearBriefDraft()
+    setHasSavedDraft(false)
+    setDraftState('none')
+    setBriefType(BRIEF_PROJECT_TYPES[3].value)
+    setBriefScale(BRIEF_SCALES[1])
+    setBriefTimeline(BRIEF_TIMELINES[1])
+    setBriefBudget(BRIEF_BUDGETS[1])
+    setBriefGoal('')
+    setBriefRef('')
+    setShowPrefillNotice(false)
+    setBriefStatus('已清除本地保存的需求草稿')
+    if (briefCopyTimerRef.current) window.clearTimeout(briefCopyTimerRef.current)
+    briefCopyTimerRef.current = window.setTimeout(() => {
+      if (mountedRef.current) setBriefStatus('')
+    }, 2400)
   }
 
   return (
@@ -194,14 +277,26 @@ function BriefBuilderSection({ preset }: { preset: BriefDeepLinkPreset }) {
                 勾选几项核心信息即可本地拼出清晰的需求简报，一键复制发邮件或直接跳转到估算器测算排期与预算（零额外网络请求）。
               </p>
             </div>
-            <button
-              type="button"
-              onClick={handleResetBrief}
-              className="no-print inline-flex items-center gap-1 rounded-full border border-pink-100 px-3.5 py-1.5 text-xs font-semibold text-[#8b8fd0] transition-colors hover:border-[#f27dab] hover:text-[#e2548f]"
-            >
-              <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-              重置选项
-            </button>
+            <div className="no-print flex flex-wrap items-center gap-2">
+              {hasSavedDraft && (
+                <button
+                  type="button"
+                  data-brief-draft-clear
+                  onClick={handleClearLocalDraft}
+                  className="no-print inline-flex items-center gap-1 rounded-full border border-pink-200 bg-pink-50 px-3.5 py-1.5 text-xs font-semibold text-[#e2548f] transition-colors hover:border-[#f27dab] hover:bg-white"
+                >
+                  清除本地草稿
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={handleResetBrief}
+                className="inline-flex items-center gap-1 rounded-full border border-pink-100 px-3.5 py-1.5 text-xs font-semibold text-[#8b8fd0] transition-colors hover:border-[#f27dab] hover:text-[#e2548f]"
+              >
+                <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                重置选项
+              </button>
+            </div>
           </div>
 
           {showPrefillNotice && (
@@ -212,6 +307,19 @@ function BriefBuilderSection({ preset }: { preset: BriefDeepLinkPreset }) {
               className="mt-4 rounded-2xl border border-purple-100 bg-purple-50/70 px-4 py-2.5 text-xs font-semibold text-[#6f48a3]"
             >
               已根据所选案例自动预填项目类型、周期、参考预算与参考方案，你可以直接微调或一键复制发送。
+            </div>
+          )}
+
+          {draftState !== 'none' && (
+            <div
+              role="status"
+              aria-live="polite"
+              data-brief-draft-notice={draftState}
+              className="no-print mt-3 rounded-2xl border border-pink-100 bg-[#fffafc] px-4 py-2 text-xs font-semibold text-[#4b4e9b]"
+            >
+              {draftState === 'restored'
+                ? '已自动恢复你上次在本机填写的需求简报草稿（仅保存在当前浏览器，未上传服务器）。'
+                : '需求草稿已自动保存在本机浏览器中，刷新页面后可直接恢复。'}
             </div>
           )}
 
@@ -228,7 +336,7 @@ function BriefBuilderSection({ preset }: { preset: BriefDeepLinkPreset }) {
                         type="button"
                         data-brief-type={item.value}
                         aria-pressed={active}
-                        onClick={() => setBriefType(item.value)}
+                        onClick={() => updateBriefType(item.value)}
                         className={`rounded-full border px-3 py-1.5 text-xs font-semibold transition-colors ${
                           active
                             ? 'border-[#e2548f] bg-[#fff0f6] text-[#e2548f]'
@@ -253,7 +361,7 @@ function BriefBuilderSection({ preset }: { preset: BriefDeepLinkPreset }) {
                         type="button"
                         data-brief-scale={item}
                         aria-pressed={active}
-                        onClick={() => setBriefScale(item)}
+                        onClick={() => updateBriefScale(item)}
                         className={`rounded-full border px-3 py-1.5 text-xs font-semibold transition-colors ${
                           active
                             ? 'border-[#8b5fbf] bg-purple-50 text-[#8b5fbf]'
@@ -279,7 +387,7 @@ function BriefBuilderSection({ preset }: { preset: BriefDeepLinkPreset }) {
                           type="button"
                           data-brief-timeline={item}
                           aria-pressed={active}
-                          onClick={() => setBriefTimeline(item)}
+                          onClick={() => updateBriefTimeline(item)}
                           className={`rounded-full border px-2.5 py-1 text-[11px] font-semibold transition-colors ${
                             active
                               ? 'border-[#e2548f] bg-[#fff0f6] text-[#e2548f]'
@@ -304,7 +412,7 @@ function BriefBuilderSection({ preset }: { preset: BriefDeepLinkPreset }) {
                           type="button"
                           data-brief-budget={item}
                           aria-pressed={active}
-                          onClick={() => setBriefBudget(item)}
+                          onClick={() => updateBriefBudget(item)}
                           className={`rounded-full border px-2.5 py-1 text-[11px] font-semibold transition-colors ${
                             active
                               ? 'border-[#8b5fbf] bg-purple-50 text-[#8b5fbf]'
@@ -329,7 +437,7 @@ function BriefBuilderSection({ preset }: { preset: BriefDeepLinkPreset }) {
                     rows={3}
                     maxLength={MAX_BRIEF_GOAL_CHARS}
                     value={briefGoal}
-                    onChange={(event) => setBriefGoal(event.target.value)}
+                    onChange={(event) => updateBriefGoal(event.target.value)}
                     placeholder="例如：希望做一个面向内部团队的知识库问答机器人，支持 PDF 上传与权限隔离"
                     className="mt-1.5 w-full rounded-2xl border border-pink-100 bg-[#fffafc] px-3.5 py-2.5 text-xs text-[#2e3060] outline-none placeholder:text-[#b8bad8] focus:border-[#f27dab]"
                   />
@@ -343,7 +451,7 @@ function BriefBuilderSection({ preset }: { preset: BriefDeepLinkPreset }) {
                     type="text"
                     maxLength={MAX_BRIEF_REF_CHARS}
                     value={briefRef}
-                    onChange={(event) => setBriefRef(event.target.value)}
+                    onChange={(event) => updateBriefRef(event.target.value)}
                     placeholder="例如：类似 Notion AI 或某官网风格"
                     className="mt-1.5 w-full rounded-2xl border border-pink-100 bg-[#fffafc] px-3.5 py-2.5 text-xs text-[#2e3060] outline-none placeholder:text-[#b8bad8] focus:border-[#f27dab]"
                   />

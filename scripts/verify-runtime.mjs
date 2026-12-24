@@ -547,6 +547,38 @@ async function runWithNodePlaywright(chromium, origin) {
       console.log('  ✓ e2e     scope estimator -> /contact prefilled brief (0 API reqs)')
     }
 
+    // /contact 本地草稿自动保存、刷新恢复、URL 深链优先覆盖与一键清除（0 额外 API 请求）
+    await e2ePage.goto(`${origin}/contact`, { waitUntil: 'networkidle' })
+    await e2ePage.click('[data-brief-type="小程序"]')
+    await e2ePage.fill('#brief-goal', '离线草稿刷新恢复验收')
+    await e2ePage.locator('[data-brief-draft-notice="saved"]').waitFor({ timeout: 5000 })
+    await e2ePage.reload({ waitUntil: 'networkidle' })
+    await e2ePage.locator('[data-brief-draft-notice="restored"]').waitFor({ timeout: 5000 })
+    const restoredGoal = await e2ePage.locator('#brief-goal').inputValue()
+    const restoredTypePressed = await e2ePage.locator('[data-brief-type="小程序"]').getAttribute('aria-pressed')
+    await e2ePage.emulateMedia({ media: 'print' })
+    const draftClearPrintDisp = await e2ePage.evaluate(() => {
+      const el = document.querySelector('[data-brief-draft-clear]')
+      return el ? getComputedStyle(el).display : 'missing'
+    })
+    await e2ePage.emulateMedia({ media: 'screen' })
+    await e2ePage.click('[data-brief-draft-clear]')
+    const clearedGoal = await e2ePage.locator('#brief-goal').inputValue()
+    const clearedDraftRaw = await e2ePage.evaluate(() => localStorage.getItem('sakimu.contact.briefDraft.v1'))
+    if (
+      restoredGoal !== '离线草稿刷新恢复验收' ||
+      restoredTypePressed !== 'true' ||
+      draftClearPrintDisp !== 'none' ||
+      clearedGoal !== '' ||
+      clearedDraftRaw !== null
+    ) {
+      failures.push(
+        `e2e: /contact local brief draft save/restore/clear failed (goal=${restoredGoal}, pressed=${restoredTypePressed}, print=${draftClearPrintDisp}, clearedGoal=${clearedGoal}, stored=${clearedDraftRaw})`,
+      )
+    } else {
+      console.log('  ✓ e2e     /contact local brief draft save/restore/clear + @media print hide')
+    }
+
     await e2ePage.goto(`${origin}/deposit/admin`, { waitUntil: 'networkidle' })
     await e2ePage.click('form button[type="submit"]')
     const blankAlert = await e2ePage.locator('#admin-login-error[role="alert"]').textContent()
@@ -579,6 +611,14 @@ async function runWithNodePlaywright(chromium, origin) {
     const anomalyText = (await e2ePage.locator('[data-admin-anomaly-banner]').textContent()) || ''
     if (anomalyStatus !== 'healthy' || !anomalyText.includes('经营健康')) {
       failures.push(`e2e: admin anomaly banner unexpected: status=${anomalyStatus} text=${anomalyText}`)
+    }
+    const agingBucketCount = await e2ePage.locator('[data-admin-aging-buckets] [data-aging-bucket]').count()
+    const weeklyBucketCount = await e2ePage.locator('[data-admin-weekly-trend] [data-weekly-bucket]').count()
+    const under1hText = (await e2ePage.locator('[data-aging-bucket="under_1h"]').textContent()) || ''
+    if (agingBucketCount !== 4 || weeklyBucketCount !== 6 || !under1hText.includes('1 笔')) {
+      failures.push(
+        `e2e: admin 4-bucket aging or 6-week trend invalid (aging=${agingBucketCount}, weeks=${weeklyBucketCount}, under1h=${under1hText})`,
+      )
     }
     const latencyFunnelText = (await e2ePage.locator('[data-admin-latency-funnel]').textContent()) || ''
     const tierRowCount = await e2ePage.locator('[data-funnel-tier="管理系统"]').count()
@@ -1041,6 +1081,25 @@ with sync_playwright() as p:
     else:
         print("  ✓ e2e     scope estimator -> /contact prefilled brief (0 API reqs)")
 
+    e2e_page.goto(f"{origin}/contact", wait_until="networkidle")
+    e2e_page.click('[data-brief-type="小程序"]')
+    e2e_page.fill("#brief-goal", "离线草稿刷新恢复验收")
+    e2e_page.locator('[data-brief-draft-notice="saved"]').wait_for(timeout=5000)
+    e2e_page.reload(wait_until="networkidle")
+    e2e_page.locator('[data-brief-draft-notice="restored"]').wait_for(timeout=5000)
+    restored_goal = e2e_page.locator("#brief-goal").input_value()
+    restored_pressed = e2e_page.locator('[data-brief-type="小程序"]').get_attribute("aria-pressed")
+    e2e_page.emulate_media(media="print")
+    draft_clear_print = e2e_page.evaluate("() => { const el = document.querySelector('[data-brief-draft-clear]'); return el ? getComputedStyle(el).display : 'missing'; }")
+    e2e_page.emulate_media(media="screen")
+    e2e_page.click('[data-brief-draft-clear]')
+    cleared_goal = e2e_page.locator("#brief-goal").input_value()
+    cleared_raw = e2e_page.evaluate("() => localStorage.getItem('sakimu.contact.briefDraft.v1')")
+    if restored_goal != "离线草稿刷新恢复验收" or restored_pressed != "true" or draft_clear_print != "none" or cleared_goal != "" or cleared_raw is not None:
+        failures.append(f"e2e: /contact local brief draft save/restore/clear failed (goal={restored_goal}, pressed={restored_pressed}, print={draft_clear_print}, cleared={cleared_raw})")
+    else:
+        print("  ✓ e2e     /contact local brief draft save/restore/clear + @media print hide")
+
     e2e_page.goto(f"{origin}/deposit/admin", wait_until="networkidle")
     e2e_page.click('form button[type="submit"]')
     blank_alert = e2e_page.locator('#admin-login-error[role="alert"]').text_content() or ""
@@ -1069,6 +1128,11 @@ with sync_playwright() as p:
     anom_txt = e2e_page.locator('[data-admin-anomaly-banner]').text_content() or ""
     if anom_st != "healthy" or "经营健康" not in anom_txt:
         failures.append(f"e2e: admin anomaly banner unexpected: status={anom_st} text={anom_txt}")
+    ag_cnt = e2e_page.locator('[data-admin-aging-buckets] [data-aging-bucket]').count()
+    wk_cnt = e2e_page.locator('[data-admin-weekly-trend] [data-weekly-bucket]').count()
+    u1h_txt = e2e_page.locator('[data-aging-bucket="under_1h"]').text_content() or ""
+    if ag_cnt != 4 or wk_cnt != 6 or "1 笔" not in u1h_txt:
+        failures.append(f"e2e: admin 4-bucket aging or 6-week trend invalid (aging={ag_cnt}, weeks={wk_cnt}, under1h={u1h_txt})")
     lf_txt = e2e_page.locator('[data-admin-latency-funnel]').text_content() or ""
     tier_cnt = e2e_page.locator('[data-funnel-tier="管理系统"]').count()
     if "中位支付耗时" not in lf_txt or "P95 支付耗时" not in lf_txt or tier_cnt != 1:

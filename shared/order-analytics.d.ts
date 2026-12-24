@@ -201,3 +201,49 @@ export declare function evaluateAdminOrderAnomalies(
   orders?: readonly unknown[],
   options?: AdminOrderAnomalyOptions,
 ): AdminOrderAnomalyReport
+
+export interface OrderAgingBucket {
+  id: 'under_1h' | '1h_to_24h' | '24h_to_72h' | 'over_72h'
+  label: string
+  tone: 'fresh' | 'normal' | 'warn' | 'critical'
+  count: number
+  sharePct: number
+  barPct: number
+  pendingCents: number
+  pendingAmount: string
+}
+
+export interface WeeklyOrderTrendPoint {
+  weekStart: string
+  label: string
+  totalOrders: number
+  paidCount: number
+  conversionPct: number
+  grossPaidCents: number
+  refundedCents: number
+  netPaidCents: number
+  netPaidAmount: string
+  barPct: number
+}
+
+export interface OrderAgingAndWeeklyTrendReport {
+  totalPending: number
+  totalPendingCents: number
+  totalPendingAmount: string
+  agingBuckets: OrderAgingBucket[]
+  weeks: WeeklyOrderTrendPoint[]
+  totalWindowOrders: number
+  totalWindowNetCents: number
+  totalWindowNetAmount: string
+}
+
+export declare const ORDER_AGING_BUCKET_DEFS: readonly {
+  readonly id: 'under_1h' | '1h_to_24h' | '24h_to_72h' | 'over_72h'
+  readonly label: string
+  readonly tone: 'fresh' | 'normal' | 'warn' | 'critical'
+}[]
+
+export declare function computeOrderAgingBucketsAndWeeklyTrend(
+  orders?: readonly unknown[],
+  options?: { nowMs?: number; weeks?: number },
+): OrderAgingAndWeeklyTrendReport
