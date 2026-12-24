@@ -14,6 +14,10 @@ export const ADMIN_ORDER_SORT_KEYS = Object.freeze([
 
 export const ADMIN_DATE_WINDOWS = Object.freeze(['all', '7d', '30d'])
 
+export const ORDER_AGING_WARN_HOURS = 24
+export const ORDER_AGING_URGENT_HOURS = 72
+const MS_PER_HOUR = 60 * 60 * 1000
+
 const DATE_WINDOW_DAYS = Object.freeze({
   '7d': 7,
   '30d': 30,
@@ -218,4 +222,41 @@ export function summarizeFilteredOrders(orders = []) {
     paidSubtotalCents,
     paidSubtotal: (paidSubtotalCents / 100).toFixed(2),
   }
+}
+
+/**
+ * 识别待支付订单账龄分级（<24h fresh / >=24h warn / >=72h urgent）；
+ * 非 PENDING 订单或非法时间均安全忽略不误报。
+ */
+export function classifyOrderAging(order, nowMs = Date.now()) {
+  if (!order || typeof order !== 'object' || order.status !== 'PENDING') {
+    return { isPending: false, elapsedHours: 0, tier: 'none', label: '' }
+  }
+  const createdMs = parseIsoMs(order.created_at)
+  const refNow = typeof nowMs === 'number' && Number.isFinite(nowMs) ? nowMs : Date.now()
+  if (!Number.isFinite(createdMs) || createdMs > refNow) {
+    return { isPending: true, elapsedHours: 0, tier: 'fresh', label: '' }
+  }
+  const elapsedHours = Math.floor((refNow - createdMs) / MS_PER_HOUR)
+  if (elapsedHours >= ORDER_AGING_URGENT_HOURS) {
+    return { isPending: true, elapsedHours, tier: 'urgent', label: `超 ${ORDER_AGING_URGENT_HOURS}h 待付` }
+  }
+  if (elapsedHours >= ORDER_AGING_WARN_HOURS) {
+    return { isPending: true, elapsedHours, tier: 'warn', label: `超 ${ORDER_AGING_WARN_HOURS}h 待付` }
+  }
+  return { isPending: true, elapsedHours, tier: 'fresh', label: '' }
+}
+
+/**
+ * 筛选达到指定小时阈值的待支付订单（默认 24 小时），自动忽略非 PENDING 或非法创建时间订单。
+ */
+export function filterAgingPendingOrders(orders = [], thresholdHours = ORDER_AGING_WARN_HOURS, nowMs = Date.now()) {
+  if (!Array.isArray(orders)) return []
+  const parsedThreshold = Number(thresholdHours)
+  const minHours =
+    Number.isFinite(parsedThreshold) && parsedThreshold > 0 ? parsedThreshold : ORDER_AGING_WARN_HOURS
+  return orders.filter((order) => {
+    const aging = classifyOrderAging(order, nowMs)
+    return aging.isPending && aging.elapsedHours >= minHours
+  })
 }

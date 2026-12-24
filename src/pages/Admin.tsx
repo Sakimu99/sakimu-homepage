@@ -37,9 +37,12 @@ import {
 } from '@/lib/pay'
 import { usePageMeta } from '@/hooks/usePageMeta'
 import {
+  classifyOrderAging,
   filterAdminOrders,
+  filterAgingPendingOrders,
   filterOrdersByDateWindow,
   MAX_FILTER_QUERY_CHARS,
+  ORDER_AGING_WARN_HOURS,
   sortAdminOrders,
   summarizeFilteredOrders,
   type AdminDateWindow,
@@ -49,6 +52,7 @@ import {
   computeFilteredShareSummary,
   computeProjectTypeBreakdown,
 } from '../../shared/order-analytics.js'
+import { formatFollowUpReminderText } from '../../shared/receipt.js'
 
 const TOKEN_KEY = 'sakimu.admin.token'
 
@@ -163,11 +167,15 @@ export default function Admin() {
   const [stats, setStats] = useState<AdminStats | null>(null)
   const [status, setStatus] = useState('')
   const [dateWindow, setDateWindow] = useState<AdminDateWindow>('all')
+  const [agingOnly, setAgingOnly] = useState(false)
+  const [nowMs, setNowMs] = useState(() => Date.now())
   const [sortKey, setSortKey] = useState<AdminOrderSortKey>('newest')
   const [searchQuery, setSearchQuery] = useState('')
   const [detailOrder, setDetailOrder] = useState<AdminOrder | null>(null)
   const [copiedOrderNo, setCopiedOrderNo] = useState('')
+  const [copiedFollowUpOrderNo, setCopiedFollowUpOrderNo] = useState('')
   const copyTimerRef = useRef<number | undefined>(undefined)
+  const followUpTimerRef = useRef<number | undefined>(undefined)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
@@ -196,6 +204,7 @@ export default function Admin() {
         if (controller.signal.aborted) return
         setOrders(data.orders)
         setStats(data.stats)
+        setNowMs(Date.now())
       } catch (err) {
         if (controller.signal.aborted) return
         if (err instanceof PayApiError && err.code === 'UNAUTHORIZED') {
@@ -223,8 +232,26 @@ export default function Admin() {
     return () => {
       actionControllerRef.current?.abort()
       if (copyTimerRef.current !== undefined) window.clearTimeout(copyTimerRef.current)
+      if (followUpTimerRef.current !== undefined) window.clearTimeout(followUpTimerRef.current)
     }
   }, [])
+
+  async function handleCopyFollowUp(order: AdminOrder) {
+    const { reminderText } = formatFollowUpReminderText(order)
+    const ok = await copyTextSafe(reminderText)
+    if (!ok) {
+      setError('无法自动复制跟进文案，请检查浏览器剪贴板权限')
+      return
+    }
+    setError('')
+    setCopiedFollowUpOrderNo(order.out_trade_no)
+    setNotice(`已复制订单 ${order.out_trade_no} 的待付跟进文案`)
+    if (followUpTimerRef.current !== undefined) window.clearTimeout(followUpTimerRef.current)
+    followUpTimerRef.current = window.setTimeout(() => {
+      setCopiedFollowUpOrderNo('')
+      followUpTimerRef.current = undefined
+    }, 2200)
+  }
 
   async function handleCopyOrderNo(orderNo: string) {
     const ok = await copyTextSafe(orderNo)
@@ -265,8 +292,10 @@ export default function Admin() {
     setStats(null)
     setSearchQuery('')
     setDateWindow('all')
+    setAgingOnly(false)
     setSortKey('newest')
     setCopiedOrderNo('')
+    setCopiedFollowUpOrderNo('')
     setDetailOrder(null)
     setBillUrl('')
     setNotice('')
@@ -388,14 +417,16 @@ export default function Admin() {
     }
   }
 
-  const filteredOrders = useMemo(
-    () =>
-      sortAdminOrders(
-        filterAdminOrders(filterOrdersByDateWindow(orders, dateWindow), { query: searchQuery }),
-        sortKey,
-      ),
-    [orders, dateWindow, searchQuery, sortKey],
+  const agingPendingCount = useMemo(
+    () => filterAgingPendingOrders(orders, ORDER_AGING_WARN_HOURS, nowMs).length,
+    [orders, nowMs],
   )
+
+  const filteredOrders = useMemo(() => {
+    const byWindow = filterOrdersByDateWindow(orders, dateWindow, nowMs)
+    const byAging = agingOnly ? filterAgingPendingOrders(byWindow, ORDER_AGING_WARN_HOURS, nowMs) : byWindow
+    return sortAdminOrders(filterAdminOrders(byAging, { query: searchQuery }), sortKey)
+  }, [orders, dateWindow, nowMs, agingOnly, searchQuery, sortKey])
 
   const filteredSummary = useMemo(() => summarizeFilteredOrders(filteredOrders), [filteredOrders])
   const filteredShare = useMemo(
@@ -618,6 +649,19 @@ export default function Admin() {
                   </button>
                 )
               })}
+              <button
+                type="button"
+                data-admin-aging-toggle
+                aria-pressed={agingOnly}
+                onClick={() => setAgingOnly((prev) => !prev)}
+                className={`rounded-full border px-3 py-1 text-xs font-semibold transition-colors ${
+                  agingOnly
+                    ? 'border-amber-500 bg-amber-50 text-amber-800'
+                    : 'border-pink-100 bg-white text-[#6b6e9e] hover:border-amber-300'
+                }`}
+              >
+                超 {ORDER_AGING_WARN_HOURS}h 待付 ({agingPendingCount})
+              </button>
               <span
                 role="status"
                 aria-live="polite"
@@ -775,6 +819,7 @@ export default function Admin() {
                   {filteredOrders.map((order) => {
                     const closable = order.status === 'PENDING'
                     const refundable = order.status === 'PAID' || order.status === 'PARTIALLY_REFUNDED'
+                    const aging = classifyOrderAging(order, nowMs)
                     return (
                       <tr key={order.out_trade_no} className="border-t border-pink-50 align-top">
                         <td className="px-4 py-4">
@@ -828,6 +873,18 @@ export default function Admin() {
                           <span className="rounded-full bg-[#f7f4fb] px-2.5 py-1 text-[11px] font-bold text-[#4b4e9b]">
                             {order.status_label}
                           </span>
+                          {(aging.tier === 'warn' || aging.tier === 'urgent') && (
+                            <div
+                              data-order-aging={aging.tier}
+                              className={`mt-1 inline-block rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                                aging.tier === 'urgent'
+                                  ? 'bg-rose-50 text-rose-700'
+                                  : 'bg-amber-50 text-amber-800'
+                              }`}
+                            >
+                              {aging.label} · {aging.elapsedHours}h
+                            </div>
+                          )}
                           {order.last_trade_status && (
                             <div className="mt-1 text-[10px] text-[#b8bad8]">
                               {order.last_trade_status}
@@ -861,6 +918,25 @@ export default function Admin() {
                               <RefreshCw className="h-3 w-3" />
                               同步
                             </button>
+
+                            {closable && (
+                              <button
+                                type="button"
+                                data-copy-followup={order.out_trade_no}
+                                aria-live="polite"
+                                onClick={() => void handleCopyFollowUp(order)}
+                                className="inline-flex items-center gap-1 rounded-xl border border-amber-200 bg-amber-50/60 px-2.5 py-1.5 text-[11px] font-semibold text-amber-800 transition-colors hover:border-amber-400 hover:bg-amber-50"
+                              >
+                                {copiedFollowUpOrderNo === order.out_trade_no ? (
+                                  <Check className="h-3 w-3 text-emerald-600" aria-hidden="true" />
+                                ) : (
+                                  <Copy className="h-3 w-3" aria-hidden="true" />
+                                )}
+                                <span>
+                                  {copiedFollowUpOrderNo === order.out_trade_no ? '已复制文案' : '跟进文案'}
+                                </span>
+                              </button>
+                            )}
 
                             {closable && (
                               <button

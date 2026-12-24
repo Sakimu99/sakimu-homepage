@@ -67,8 +67,40 @@ export interface ParsedEstimatorDeepLink {
   urgencyId: string
 }
 
+export interface EstimatorMilestoneStageDef {
+  readonly id: 'kickoff' | 'midterm' | 'delivery'
+  readonly label: string
+  readonly ratioPct: number
+  readonly note: string
+}
+
+export interface EstimatorMilestoneStage extends EstimatorMilestoneStageDef {
+  minCents: number
+  maxCents: number
+  minYuan: string
+  maxYuan: string
+  rangeText: string
+  minDays: number
+  maxDays: number
+  daysHint: string
+}
+
+export interface EstimatorMilestoneSchedule {
+  totalMinCents: number
+  totalMaxCents: number
+  stages: EstimatorMilestoneStage[]
+}
+
+export declare const ESTIMATOR_MILESTONE_STAGES: readonly EstimatorMilestoneStageDef[]
+
 export declare function formatCnyShort(amount: number): string
 export declare function formatBudgetRange(minBudget: number, maxBudget: number): string
+export declare function buildMilestoneSchedule(
+  minCents?: number,
+  maxCents?: number,
+  minDays?: number,
+  maxDays?: number,
+): EstimatorMilestoneSchedule
 export declare function calculateProjectEstimate(input?: ProjectEstimateInput): ProjectEstimateResult
 export declare function buildEstimatorDeepLink(input?: EstimatorDeepLinkInput): string
 export declare function parseEstimatorDeepLink(rawSearch?: string | URLSearchParams): ParsedEstimatorDeepLink

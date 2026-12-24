@@ -392,28 +392,37 @@ async function runWithNodePlaywright(chromium, origin) {
     )
     if (!focusedSkip) failures.push('e2e: Tab did not focus skip-link on /')
 
-    // 交互式估算器：选择类型/模块/加急 -> 零网络请求 -> 带入下方定金咨询表单
+    // 交互式估算器：选择类型/模块/加急 -> 3 阶段里程碑展示 -> 零网络请求 -> 一键直达 /contact 简报 & 带入定金表单
     let estimatorNetHits = 0
     const onEstimatorReq = () => {
       estimatorNetHits += 1
     }
     e2ePage.on('request', onEstimatorReq)
     const beforeBudget = (await e2ePage.locator('[data-estimator-budget]').textContent())?.trim() || ''
+    const milestoneCount = await e2ePage.locator('[data-estimator-milestones] [data-milestone-stage]').count()
     await e2ePage.click('[data-estimator-type="admin-ops"]')
     await e2ePage.click('[data-estimator-module="payment"]')
     await e2ePage.click('[data-estimator-module="ops-deploy"]')
     await e2ePage.click('[data-estimator-urgency="fast"]')
     const afterBudget = (await e2ePage.locator('[data-estimator-budget]').textContent())?.trim() || ''
+    const estToBriefHref = (await e2ePage.locator('[data-estimator-to-brief]').getAttribute('href')) || ''
     await e2ePage.click('[data-estimator-apply]')
     e2ePage.off('request', onEstimatorReq)
     const prefilledType = await e2ePage.locator('#deposit-type').inputValue()
     const prefilledRemark = await e2ePage.locator('#deposit-remark').inputValue()
-    if (estimatorNetHits !== 0 || beforeBudget === afterBudget || prefilledType !== '管理系统' || !prefilledRemark.startsWith('[估算]')) {
+    if (
+      estimatorNetHits !== 0 ||
+      milestoneCount !== 3 ||
+      beforeBudget === afterBudget ||
+      !estToBriefHref.startsWith('/contact?brief_type=') ||
+      prefilledType !== '管理系统' ||
+      !prefilledRemark.startsWith('[估算]')
+    ) {
       failures.push(
-        `e2e: estimator apply failed (net=${estimatorNetHits}, before=${beforeBudget}, after=${afterBudget}, type=${prefilledType}, remark=${prefilledRemark})`,
+        `e2e: estimator apply/milestones failed (net=${estimatorNetHits}, stages=${milestoneCount}, before=${beforeBudget}, after=${afterBudget}, briefHref=${estToBriefHref}, type=${prefilledType}, remark=${prefilledRemark})`,
       )
     } else {
-      console.log(`  ✓ e2e     scope estimator -> deposit form (${prefilledType}, ${afterBudget}, 0 net reqs)`)
+      console.log(`  ✓ e2e     scope estimator 3-stage milestones -> deposit form (${prefilledType}, ${afterBudget}, 0 net reqs)`)
     }
 
     await e2ePage.fill('#deposit-name', 'E2E 验收客户')
@@ -452,6 +461,28 @@ async function runWithNodePlaywright(chromium, origin) {
       } else {
         console.log('  ✓ e2e     /deposit/result receipt copy + @media print hide (0 API reqs)')
       }
+    }
+
+    // 首页估算器 -> /contact 需求简报一键直达（0 额外业务 API 请求）
+    await e2ePage.goto(`${origin}/`, { waitUntil: 'networkidle' })
+    await e2ePage.click('[data-estimator-type="admin-ops"]')
+    let estBriefApiHits = 0
+    const onEstBriefReq = (req) => {
+      if (req.url().includes('/api/') && !req.url().includes('/api/deposit/config')) estBriefApiHits += 1
+    }
+    e2ePage.on('request', onEstBriefReq)
+    await e2ePage.click('[data-estimator-to-brief]')
+    await e2ePage.waitForURL(/\/contact\?brief_type=.*#brief-builder/, { timeout: 5000 })
+    await e2ePage.locator('[data-brief-prefilled]').waitFor({ timeout: 5000 })
+    const estBriefPressed = await e2ePage.locator('[data-brief-type="管理系统"]').getAttribute('aria-pressed')
+    const estBriefPreview = (await e2ePage.locator('[data-brief-preview]').textContent()) || ''
+    e2ePage.off('request', onEstBriefReq)
+    if (estBriefApiHits !== 0 || estBriefPressed !== 'true' || !estBriefPreview.includes('[估算]')) {
+      failures.push(
+        `e2e: estimator -> /contact brief link failed (apiHits=${estBriefApiHits}, pressed=${estBriefPressed})`,
+      )
+    } else {
+      console.log('  ✓ e2e     scope estimator -> /contact prefilled brief (0 API reqs)')
     }
 
     await e2ePage.goto(`${origin}/deposit/admin`, { waitUntil: 'networkidle' })
@@ -502,6 +533,28 @@ async function runWithNodePlaywright(chromium, origin) {
       failures.push(`e2e: admin 7d window summary invalid: ${winSummary}`)
     }
     await e2ePage.click('[data-admin-window="all"]')
+    // 超 24h 待付快捷筛选切换 + 待付订单一键复制跟进文案（0 额外 API 请求）
+    await e2ePage.click('[data-admin-aging-toggle]')
+    const agingPressedOn = await e2ePage.locator('[data-admin-aging-toggle]').getAttribute('aria-pressed')
+    const agingEmptyVisible = await e2ePage.locator('text=没有匹配当前检索条件的订单').isVisible()
+    await e2ePage.click('[data-admin-aging-toggle]')
+    const agingPressedOff = await e2ePage.locator('[data-admin-aging-toggle]').getAttribute('aria-pressed')
+    let followUpApiHits = 0
+    const onFollowUpReq = (req) => {
+      if (req.url().includes('/api/')) followUpApiHits += 1
+    }
+    e2ePage.on('request', onFollowUpReq)
+    await e2ePage.click(`[data-copy-followup="${createdOrderNo}"]`)
+    await e2ePage.locator(`[data-copy-followup="${createdOrderNo}"]`, { hasText: '已复制文案' }).waitFor({ timeout: 5000 })
+    await e2ePage.locator('[role="status"]', { hasText: `已复制订单 ${createdOrderNo} 的待付跟进文案` }).waitFor({ timeout: 5000 })
+    e2ePage.off('request', onFollowUpReq)
+    if (agingPressedOn !== 'true' || !agingEmptyVisible || agingPressedOff !== 'false' || followUpApiHits !== 0) {
+      failures.push(
+        `e2e: admin aging filter / follow-up copy failed (on=${agingPressedOn}, empty=${agingEmptyVisible}, off=${agingPressedOff}, apiHits=${followUpApiHits})`,
+      )
+    } else {
+      console.log('  ✓ e2e     admin >24h aging filter + pending follow-up copy (0 API reqs)')
+    }
     await e2ePage.selectOption('[data-admin-sort]', 'amount_desc')
     await e2ePage.selectOption('[data-admin-sort]', 'status')
     await e2ePage.selectOption('[data-admin-sort]', 'newest')
@@ -784,19 +837,21 @@ with sync_playwright() as p:
     on_est_req = lambda req: est_net_hits.append(req.url)
     e2e_page.on("request", on_est_req)
     before_budget = (e2e_page.locator('[data-estimator-budget]').text_content() or "").strip()
+    milestone_cnt = e2e_page.locator('[data-estimator-milestones] [data-milestone-stage]').count()
     e2e_page.click('[data-estimator-type="admin-ops"]')
     e2e_page.click('[data-estimator-module="payment"]')
     e2e_page.click('[data-estimator-module="ops-deploy"]')
     e2e_page.click('[data-estimator-urgency="fast"]')
     after_budget = (e2e_page.locator('[data-estimator-budget]').text_content() or "").strip()
+    est_brief_href = e2e_page.locator('[data-estimator-to-brief]').get_attribute("href") or ""
     e2e_page.click('[data-estimator-apply]')
     e2e_page.remove_listener("request", on_est_req)
     pre_type = e2e_page.locator('#deposit-type').input_value()
     pre_remark = e2e_page.locator('#deposit-remark').input_value()
-    if est_net_hits or before_budget == after_budget or pre_type != "管理系统" or not pre_remark.startswith("[估算]"):
-        failures.append(f"e2e: estimator apply failed (net={len(est_net_hits)}, before={before_budget}, after={after_budget}, type={pre_type}, remark={pre_remark})")
+    if est_net_hits or milestone_cnt != 3 or before_budget == after_budget or not est_brief_href.startswith("/contact?brief_type=") or pre_type != "管理系统" or not pre_remark.startswith("[估算]"):
+        failures.append(f"e2e: estimator apply/milestones failed (net={len(est_net_hits)}, stages={milestone_cnt}, before={before_budget}, after={after_budget}, briefHref={est_brief_href}, type={pre_type}, remark={pre_remark})")
     else:
-        print(f"  ✓ e2e     scope estimator -> deposit form ({pre_type}, {after_budget}, 0 net reqs)")
+        print(f"  ✓ e2e     scope estimator 3-stage milestones -> deposit form ({pre_type}, {after_budget}, 0 net reqs)")
 
     e2e_page.fill("#deposit-name", "E2E 验收客户")
     e2e_page.fill("#deposit-contact", "13800009999")
@@ -825,6 +880,22 @@ with sync_playwright() as p:
             failures.append(f"e2e: /deposit/result receipt copy/print failed (apiHits={len(receipt_api_hits)}, status={rec_status}, printDisplay={rec_print_disp})")
         else:
             print("  ✓ e2e     /deposit/result receipt copy + @media print hide (0 API reqs)")
+
+    e2e_page.goto(f"{origin}/", wait_until="networkidle")
+    e2e_page.click('[data-estimator-type="admin-ops"]')
+    est_brief_hits = []
+    on_est_brief_req = lambda req: est_brief_hits.append(req.url) if ("/api/" in req.url and "/api/deposit/config" not in req.url) else None
+    e2e_page.on("request", on_est_brief_req)
+    e2e_page.click('[data-estimator-to-brief]')
+    e2e_page.wait_for_url("**/contact?brief_type=*#brief-builder", timeout=5000)
+    e2e_page.locator('[data-brief-prefilled]').wait_for(timeout=5000)
+    eb_btn = e2e_page.locator('[data-brief-type="管理系统"]').get_attribute("aria-pressed")
+    eb_prev = e2e_page.locator('[data-brief-preview]').text_content() or ""
+    e2e_page.remove_listener("request", on_est_brief_req)
+    if est_brief_hits or eb_btn != "true" or "[估算]" not in eb_prev:
+        failures.append(f"e2e: estimator -> /contact brief link failed (apiHits={len(est_brief_hits)}, pressed={eb_btn})")
+    else:
+        print("  ✓ e2e     scope estimator -> /contact prefilled brief (0 API reqs)")
 
     e2e_page.goto(f"{origin}/deposit/admin", wait_until="networkidle")
     e2e_page.click('form button[type="submit"]')
@@ -865,6 +936,22 @@ with sync_playwright() as p:
     if "小计 ¥" not in win_summary or "筛选结果：1 条" not in win_summary:
         failures.append(f"e2e: admin 7d window summary invalid: {win_summary}")
     e2e_page.click('[data-admin-window="all"]')
+    e2e_page.click('[data-admin-aging-toggle]')
+    aging_on = e2e_page.locator('[data-admin-aging-toggle]').get_attribute("aria-pressed")
+    aging_empty = e2e_page.locator("text=没有匹配当前检索条件的订单").is_visible()
+    e2e_page.click('[data-admin-aging-toggle]')
+    aging_off = e2e_page.locator('[data-admin-aging-toggle]').get_attribute("aria-pressed")
+    fu_api_hits = []
+    on_fu_req = lambda req: fu_api_hits.append(req.url) if "/api/" in req.url else None
+    e2e_page.on("request", on_fu_req)
+    e2e_page.click(f'[data-copy-followup="{created_no}"]')
+    e2e_page.locator(f'[data-copy-followup="{created_no}"]', has_text="已复制文案").wait_for(timeout=5000)
+    e2e_page.locator('[role="status"]', has_text=f"已复制订单 {created_no} 的待付跟进文案").wait_for(timeout=5000)
+    e2e_page.remove_listener("request", on_fu_req)
+    if aging_on != "true" or not aging_empty or aging_off != "false" or fu_api_hits:
+        failures.append(f"e2e: admin aging filter / follow-up copy failed (on={aging_on}, empty={aging_empty}, off={aging_off}, apiHits={len(fu_api_hits)})")
+    else:
+        print("  ✓ e2e     admin >24h aging filter + pending follow-up copy (0 API reqs)")
     e2e_page.select_option('[data-admin-sort]', "amount_desc")
     e2e_page.select_option('[data-admin-sort]', "status")
     e2e_page.select_option('[data-admin-sort]', "newest")

@@ -1,14 +1,21 @@
 import { useMemo, useState } from 'react'
-import { useLocation } from 'react-router'
-import { ArrowDownRight, Calculator, Check, Clock, Mail, RotateCcw, Sparkles, Wallet } from 'lucide-react'
+import { Link, useLocation } from 'react-router'
+import { ArrowDownRight, Calculator, Check, Clock, FileText, Mail, RotateCcw, Sparkles, Wallet } from 'lucide-react'
 import {
   ESTIMATOR_MODULES,
   ESTIMATOR_PROJECT_TYPES,
   ESTIMATOR_URGENCIES,
+  buildMilestoneSchedule,
   calculateProjectEstimate,
   parseEstimatorDeepLink,
   type ProjectEstimateResult,
 } from '../../shared/estimator.js'
+import {
+  BRIEF_BUDGETS,
+  BRIEF_SCALES,
+  BRIEF_TIMELINES,
+  buildBriefDeepLink,
+} from '../../shared/brief.js'
 
 const CONTACT_EMAIL = 'Sakimu99@qq.com'
 
@@ -31,6 +38,46 @@ export default function ScopeEstimator({ onApplyEstimate }: ScopeEstimatorProps)
     () => calculateProjectEstimate({ projectTypeId, moduleIds, urgencyId }),
     [projectTypeId, moduleIds, urgencyId],
   )
+
+  const milestones = useMemo(
+    () =>
+      buildMilestoneSchedule(
+        estimate.minBudget * 100,
+        estimate.maxBudget * 100,
+        estimate.minDays,
+        estimate.maxDays,
+      ),
+    [estimate.minBudget, estimate.maxBudget, estimate.minDays, estimate.maxDays],
+  )
+
+  const briefHref = useMemo(() => {
+    const scale =
+      estimate.moduleIds.length >= 3
+        ? BRIEF_SCALES[2]
+        : estimate.moduleIds.length === 0
+          ? BRIEF_SCALES[0]
+          : BRIEF_SCALES[1]
+    const timeline =
+      estimate.urgencyId === 'fast'
+        ? BRIEF_TIMELINES[0]
+        : estimate.urgencyId === 'flexible'
+          ? BRIEF_TIMELINES[2]
+          : BRIEF_TIMELINES[1]
+    const budget =
+      estimate.maxBudget <= 10000
+        ? BRIEF_BUDGETS[0]
+        : estimate.minBudget >= 30000
+          ? BRIEF_BUDGETS[2]
+          : BRIEF_BUDGETS[1]
+    return buildBriefDeepLink({
+      projectType: estimate.depositType,
+      scale,
+      timeline,
+      budget,
+      goal: estimate.summaryText,
+      reference: '首页估算器',
+    })
+  }, [estimate])
 
   function toggleModule(id: string) {
     setAppliedHint('')
@@ -213,6 +260,35 @@ export default function ScopeEstimator({ onApplyEstimate }: ScopeEstimatorProps)
               </div>
             </div>
 
+            <div className="mt-4 rounded-2xl border border-pink-100 bg-[#fffafc] p-3.5" data-estimator-milestones>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-bold text-[#2e3060]">分阶段里程碑参考（20% / 50% / 30%）</span>
+                <span className="text-[10px] font-semibold text-[#8b8fd0]">按验收节点结算</span>
+              </div>
+              <ol className="mt-2.5 grid gap-2 sm:grid-cols-3 lg:grid-cols-1">
+                {milestones.stages.map((stage, idx) => (
+                  <li
+                    key={stage.id}
+                    data-milestone-stage={stage.id}
+                    className="min-w-0 rounded-xl border border-pink-100/80 bg-white px-3 py-2"
+                  >
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <span className="font-bold text-[#2e3060]">
+                        {idx + 1}. {stage.label} ({stage.ratioPct}%)
+                      </span>
+                      <span className="shrink-0 font-mono text-[11px] font-bold text-[#e2548f]">
+                        {stage.rangeText}
+                      </span>
+                    </div>
+                    <div className="mt-0.5 flex items-center justify-between gap-2 text-[11px] text-[#8b8fd0]">
+                      <span className="truncate">{stage.note}</span>
+                      <span className="shrink-0">{stage.daysHint}</span>
+                    </div>
+                  </li>
+                ))}
+              </ol>
+            </div>
+
             <div className="mt-4 rounded-2xl border border-dashed border-pink-200 bg-[#fffafc] px-4 py-3">
               <div className="text-[11px] font-bold text-[#8b8fd0]">带入咨询表单的方案摘要</div>
               <p data-estimator-summary className="mt-1 break-words text-xs leading-relaxed text-[#4b4e9b]">
@@ -230,6 +306,15 @@ export default function ScopeEstimator({ onApplyEstimate }: ScopeEstimatorProps)
                 <ArrowDownRight className="h-4 w-4" aria-hidden="true" />
                 带入咨询表单
               </button>
+
+              <Link
+                to={briefHref}
+                data-estimator-to-brief
+                className="inline-flex w-full items-center justify-center gap-2 rounded-2xl border border-purple-200 bg-purple-50/60 px-5 py-3 text-xs font-bold text-[#6f48a3] transition-colors hover:border-[#8b5fbf] hover:bg-purple-50"
+              >
+                <FileText className="h-3.5 w-3.5" aria-hidden="true" />
+                带估算生成需求简报
+              </Link>
 
               <a
                 href={mailtoHref}

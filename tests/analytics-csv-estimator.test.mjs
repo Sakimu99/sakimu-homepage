@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import {
+  ESTIMATOR_MILESTONE_STAGES,
   ESTIMATOR_MODULES,
   ESTIMATOR_PROJECT_TYPES,
   MAX_ESTIMATE_SUMMARY_CHARS,
   buildEstimatorDeepLink,
+  buildMilestoneSchedule,
   calculateProjectEstimate,
   formatBudgetRange,
   parseEstimatorDeepLink,
@@ -13,8 +15,12 @@ import {
   ADMIN_DATE_WINDOWS,
   ADMIN_ORDER_SORT_KEYS,
   MAX_FILTER_QUERY_CHARS,
+  ORDER_AGING_URGENT_HOURS,
+  ORDER_AGING_WARN_HOURS,
+  classifyOrderAging,
   extractCaseKinds,
   filterAdminOrders,
+  filterAgingPendingOrders,
   filterCases,
   filterOrdersByDateWindow,
   sortAdminOrders,
@@ -41,6 +47,7 @@ import {
 import {
   MAX_RECEIPT_FIELD_CHARS,
   formatDepositReceiptText,
+  formatFollowUpReminderText,
   formatReceiptAmountYuan,
   sanitizeReceiptField,
 } from '../shared/receipt.js'
@@ -234,6 +241,82 @@ describe('interactive project scope & timeline estimator', () => {
 
     assert.equal(parseEstimatorDeepLink('?est_type=unknown&est_mods=nope&est_urgency=nope').hasPreset, false)
     assert.equal(parseEstimatorDeepLink(`?est_type=${'a'.repeat(300)}`).hasPreset, false)
+  })
+
+  it('splits estimator budgets into 3 exact integer-cent milestones (20/50/30) with zero cent drift', () => {
+    assert.deepEqual(
+      ESTIMATOR_MILESTONE_STAGES.map((s) => s.ratioPct),
+      [20, 50, 30],
+    )
+
+    // Standard estimate total (exact even cents)
+    const sched = buildMilestoneSchedule(1_000_000, 2_400_000, 12, 22)
+    assert.equal(sched.stages.length, 3)
+    assert.equal(
+      sched.stages.reduce((acc, s) => acc + s.minCents, 0),
+      1_000_000,
+    )
+    assert.equal(
+      sched.stages.reduce((acc, s) => acc + s.maxCents, 0),
+      2_400_000,
+    )
+    assert.equal(sched.stages[0].minYuan, '2000.00')
+    assert.equal(sched.stages[1].minYuan, '5000.00')
+    assert.equal(sched.stages[2].minYuan, '3000.00')
+
+    // Indivisible cent totals must reconcile remainder with zero cent drift
+    for (const [minC, maxC] of [
+      [333, 10001],
+      [1, 7],
+      [99999, 123457],
+    ]) {
+      const odd = buildMilestoneSchedule(minC, maxC, 10, 15)
+      assert.equal(
+        odd.stages.reduce((acc, s) => acc + s.minCents, 0),
+        minC,
+      )
+      assert.equal(
+        odd.stages.reduce((acc, s) => acc + s.maxCents, 0),
+        maxC,
+      )
+      assert.equal(
+        odd.stages.reduce((acc, s) => acc + s.minDays, 0),
+        10,
+      )
+      assert.equal(
+        odd.stages.reduce((acc, s) => acc + s.maxDays, 0),
+        15,
+      )
+    }
+
+    // Invalid / negative / reversed bounds degrade safely
+    const zero = buildMilestoneSchedule(-500, Number.NaN, -3, 0)
+    assert.equal(zero.totalMinCents, 0)
+    assert.equal(zero.totalMaxCents, 0)
+    assert.deepEqual(
+      zero.stages.map((s) => s.minCents),
+      [0, 0, 0],
+    )
+    const reversed = buildMilestoneSchedule(5000, 1000)
+    assert.equal(reversed.totalMinCents, 5000)
+    assert.equal(reversed.totalMaxCents, 5000)
+
+    // Worst-case all-5-modules estimator -> /contact brief deep link stays within MAX_BRIEF_DEEP_LINK_QUERY_CHARS
+    const maxEst = calculateProjectEstimate({
+      projectTypeId: 'mobile-app',
+      moduleIds: ESTIMATOR_MODULES.map((m) => m.id),
+      urgencyId: 'fast',
+    })
+    const briefHref = buildBriefDeepLink({
+      projectType: maxEst.depositType,
+      goal: maxEst.summaryText,
+      reference: '首页估算器',
+    })
+    const queryPart = briefHref.slice(briefHref.indexOf('?'), briefHref.indexOf('#'))
+    assert.ok(queryPart.length <= MAX_BRIEF_DEEP_LINK_QUERY_CHARS)
+    const parsedBrief = parseBriefDeepLink(queryPart)
+    assert.equal(parsedBrief.hasPreset, true)
+    assert.equal(parsedBrief.projectType, '移动 App')
   })
 })
 
@@ -538,5 +621,84 @@ describe('case-study & admin order filter helpers', () => {
     const capped = computeFilteredShareSummary(large, large)
     assert.equal(capped.exportableCsvRows, MAX_CSV_EXPORT_ROWS)
     assert.equal(capped.csvTruncated, true)
+  })
+
+  it('classifies and filters aging pending orders (>24h warn / >72h urgent) while ignoring non-PENDING and invalid dates', () => {
+    assert.equal(ORDER_AGING_WARN_HOURS, 24)
+    assert.equal(ORDER_AGING_URGENT_HOURS, 72)
+    const nowMs = Date.parse('2026-12-24T12:00:00.000Z')
+    const orders = [
+      { out_trade_no: 'SM_FRESH', status: 'PENDING', created_at: '2026-12-24T00:30:00.000Z' }, // 11.5h
+      { out_trade_no: 'SM_WARN', status: 'PENDING', created_at: '2026-12-23T11:00:00.000Z' }, // 25h
+      { out_trade_no: 'SM_URGENT', status: 'PENDING', created_at: '2026-12-20T12:00:00.000Z' }, // 96h
+      { out_trade_no: 'SM_PAID_OLD', status: 'PAID', created_at: '2026-12-10T12:00:00.000Z' }, // non-PENDING
+      { out_trade_no: 'SM_BAD_DATE', status: 'PENDING', created_at: 'not-a-date' },
+      { out_trade_no: 'SM_FUTURE', status: 'PENDING', created_at: '2026-12-25T12:00:00.000Z' },
+    ]
+
+    assert.deepEqual(classifyOrderAging(orders[0], nowMs), {
+      isPending: true,
+      elapsedHours: 11,
+      tier: 'fresh',
+      label: '',
+    })
+    assert.deepEqual(classifyOrderAging(orders[1], nowMs), {
+      isPending: true,
+      elapsedHours: 25,
+      tier: 'warn',
+      label: '超 24h 待付',
+    })
+    assert.deepEqual(classifyOrderAging(orders[2], nowMs), {
+      isPending: true,
+      elapsedHours: 96,
+      tier: 'urgent',
+      label: '超 72h 待付',
+    })
+    assert.equal(classifyOrderAging(orders[3], nowMs).tier, 'none')
+    assert.equal(classifyOrderAging(orders[4], nowMs).tier, 'fresh')
+    assert.equal(classifyOrderAging(orders[5], nowMs).elapsedHours, 0)
+
+    assert.deepEqual(
+      filterAgingPendingOrders(orders, 24, nowMs).map((o) => o.out_trade_no),
+      ['SM_WARN', 'SM_URGENT'],
+    )
+    assert.deepEqual(
+      filterAgingPendingOrders(orders, 72, nowMs).map((o) => o.out_trade_no),
+      ['SM_URGENT'],
+    )
+    assert.deepEqual(filterAgingPendingOrders(null, 24, nowMs), [])
+  })
+
+  it('formats control-char-sanitized Chinese pending-payment follow-up reminders with integer-cent amounts and zero secrets', () => {
+    const reminder = formatFollowUpReminderText({
+      out_trade_no: 'SM202612240123',
+      status: 'PENDING',
+      amount: '5.5',
+      created_at: '2026-12-24T04:00:00.000Z',
+      buyer: {
+        name: '王\x00先生\r\n',
+        type: 'AI 应用\t',
+        contact: '13800001111',
+      },
+      admin_token: 'SHOULD_NEVER_LEAK',
+    })
+
+    assert.equal(reminder.outTradeNo, 'SM202612240123')
+    assert.equal(reminder.buyerName, '王先生')
+    assert.equal(reminder.projectType, 'AI 应用')
+    assert.equal(reminder.amountCents, 550)
+    assert.equal(reminder.amountYuan, '5.50')
+    assert.ok(reminder.reminderText.includes('您好，王先生：'))
+    assert.ok(reminder.reminderText.includes('「AI 应用」'))
+    assert.ok(reminder.reminderText.includes('SM202612240123'))
+    assert.ok(reminder.reminderText.includes('¥5.50 CNY'))
+    assert.ok(reminder.reminderText.includes('2026-12-24 12:00:00 (UTC+8)'))
+    assert.ok(!reminder.reminderText.includes('SHOULD_NEVER_LEAK'))
+    assert.ok(!reminder.reminderText.includes('13800001111'))
+
+    // Graceful fallback on empty/null order
+    const empty = formatFollowUpReminderText(null)
+    assert.equal(empty.amountYuan, '0.00')
+    assert.ok(empty.reminderText.startsWith('您好：'))
   })
 })

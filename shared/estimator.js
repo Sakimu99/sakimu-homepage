@@ -236,6 +236,116 @@ export function formatBudgetRange(minBudget, maxBudget) {
   return `${formatCnyShort(minBudget)} ~ ${formatCnyShort(maxBudget)}`
 }
 
+export const ESTIMATOR_MILESTONE_STAGES = Object.freeze([
+  Object.freeze({
+    id: 'kickoff',
+    label: '立项启动',
+    ratioPct: 20,
+    note: '需求确认与原型排期',
+  }),
+  Object.freeze({
+    id: 'midterm',
+    label: '中期验收',
+    ratioPct: 50,
+    note: '核心功能联调与测试',
+  }),
+  Object.freeze({
+    id: 'delivery',
+    label: '交付上线',
+    ratioPct: 30,
+    note: '源码移交与正式部署',
+  }),
+])
+
+function normalizeNonNegIntCents(raw) {
+  const num = Number(raw)
+  if (!Number.isFinite(num) || num <= 0) return 0
+  return Math.round(num)
+}
+
+function splitCentsThreeWay(totalCents) {
+  const safeTotal = normalizeNonNegIntCents(totalCents)
+  if (safeTotal === 0) return [0, 0, 0]
+  const stage1 = Math.floor((safeTotal * ESTIMATOR_MILESTONE_STAGES[0].ratioPct) / 100)
+  const stage2 = Math.floor((safeTotal * ESTIMATOR_MILESTONE_STAGES[1].ratioPct) / 100)
+  const stage3 = safeTotal - stage1 - stage2
+  return [stage1, stage2, stage3]
+}
+
+function splitDaysThreeWay(rawDays) {
+  const days = Math.max(0, Math.round(Number(rawDays) || 0))
+  if (days === 0) return [0, 0, 0]
+  if (days === 1) return [1, 0, 0]
+  if (days === 2) return [1, 1, 0]
+  const d1 = Math.max(1, Math.round((days * 20) / 100))
+  const d2 = Math.max(1, Math.min(days - d1 - 1, Math.round((days * 50) / 100)))
+  const d3 = days - d1 - d2
+  return [d1, d2, d3]
+}
+
+function formatMilestoneCentsDisplay(cents) {
+  const safe = normalizeNonNegIntCents(cents)
+  if (safe % 100 === 0) return formatCnyShort(safe / 100)
+  return `¥${(safe / 100).toFixed(2)}`
+}
+
+function formatMilestoneCentsRange(minCents, maxCents) {
+  const minText = formatMilestoneCentsDisplay(minCents)
+  const maxText = formatMilestoneCentsDisplay(maxCents)
+  return minCents === maxCents ? minText : `${minText} ~ ${maxText}`
+}
+
+function formatStageDaysHint(minStageDays, maxStageDays) {
+  if (minStageDays <= 0 && maxStageDays <= 0) return '按阶段确认'
+  if (minStageDays === maxStageDays) return `约 ${minStageDays} 工作日`
+  return `约 ${minStageDays}~${maxStageDays} 工作日`
+}
+
+/**
+ * 将预算区间（整数分）拆分为 20% / 50% / 30% 三阶段里程碑付款计划，
+ * 通过尾差吸收保证三阶段整数分之和严格等于总预算（零分偏差）。
+ */
+export function buildMilestoneSchedule(minCents = 0, maxCents = 0, minDays = 0, maxDays = 0) {
+  const totalMinCents = normalizeNonNegIntCents(minCents)
+  const rawMaxCents = normalizeNonNegIntCents(maxCents)
+  const totalMaxCents = Math.max(totalMinCents, rawMaxCents)
+
+  const safeMinDays = Math.max(0, Math.round(Number(minDays) || 0))
+  const safeMaxDays = Math.max(safeMinDays, Math.round(Number(maxDays) || 0))
+
+  const minSplit = splitCentsThreeWay(totalMinCents)
+  const maxSplit = splitCentsThreeWay(totalMaxCents)
+  const minDaySplit = splitDaysThreeWay(safeMinDays)
+  const maxDaySplit = splitDaysThreeWay(safeMaxDays)
+
+  const stages = ESTIMATOR_MILESTONE_STAGES.map((stage, idx) => {
+    const sMinCents = minSplit[idx]
+    const sMaxCents = maxSplit[idx]
+    const sMinDays = minDaySplit[idx]
+    const sMaxDays = Math.max(sMinDays, maxDaySplit[idx])
+    return {
+      id: stage.id,
+      label: stage.label,
+      ratioPct: stage.ratioPct,
+      note: stage.note,
+      minCents: sMinCents,
+      maxCents: sMaxCents,
+      minYuan: (sMinCents / 100).toFixed(2),
+      maxYuan: (sMaxCents / 100).toFixed(2),
+      rangeText: formatMilestoneCentsRange(sMinCents, sMaxCents),
+      minDays: sMinDays,
+      maxDays: sMaxDays,
+      daysHint: formatStageDaysHint(sMinDays, sMaxDays),
+    }
+  })
+
+  return {
+    totalMinCents,
+    totalMaxCents,
+    stages,
+  }
+}
+
 /**
  * 根据项目类型、附加能力模块与紧急度计算参考工期与参考报价区间，
  * 并生成严格不超过 200 字符的咨询摘要以便一键带入定金表单。

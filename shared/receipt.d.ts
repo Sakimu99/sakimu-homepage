@@ -16,8 +16,19 @@ export interface DepositReceiptSummary {
   receiptText: string
 }
 
+export interface FollowUpReminderSummary {
+  outTradeNo: string
+  buyerName: string
+  projectType: string
+  amountCents: number
+  amountYuan: string
+  createdAt: string
+  reminderText: string
+}
+
 export declare function sanitizeReceiptField(raw: unknown, maxChars?: number): string
 export declare function formatReceiptAmountCents(raw: unknown): number
 export declare function formatReceiptAmountYuan(raw: unknown): string
 export declare function formatReceiptShanghaiTime(iso: unknown): string
 export declare function formatDepositReceiptText(order?: unknown): DepositReceiptSummary
+export declare function formatFollowUpReminderText(order?: unknown): FollowUpReminderSummary

@@ -119,3 +119,35 @@ export function formatDepositReceiptText(order) {
     receiptText: lines.join('\n'),
   }
 }
+
+/**
+ * 为待支付订单生成可直接发送客户的礼貌中文跟进文案（整数分精确金额、控制字符清洗、零敏感凭据）。
+ */
+export function formatFollowUpReminderText(order) {
+  const safeOrder = order && typeof order === 'object' ? order : {}
+  const buyer = safeOrder.buyer && typeof safeOrder.buyer === 'object' ? safeOrder.buyer : {}
+
+  const outTradeNo = sanitizeReceiptField(safeOrder.out_trade_no, 128) || '—'
+  const buyerName = sanitizeReceiptField(buyer.name, 64)
+  const projectType = sanitizeReceiptField(buyer.type, 64) || '项目定制'
+  const amountCents = formatReceiptAmountCents(safeOrder.amount)
+  const amountYuan = (amountCents / 100).toFixed(2)
+  const createdAt = formatReceiptShanghaiTime(safeOrder.created_at)
+
+  const greeting = buyerName ? `您好，${buyerName}：` : '您好：'
+  const lines = [
+    greeting,
+    `您在咲梦信息科技工作室提交的「${projectType}」定金订单（订单号：${outTradeNo}，金额：¥${amountYuan} CNY，下单时间：${createdAt}）目前仍为待支付状态。`,
+    `如需继续锁定排期，可直接完成定金支付；若需求有调整或需补充沟通方案，欢迎随时回复或发送邮件至 ${RECEIPT_CONTACT_EMAIL}。`,
+  ]
+
+  return {
+    outTradeNo,
+    buyerName,
+    projectType,
+    amountCents,
+    amountYuan,
+    createdAt,
+    reminderText: lines.join('\n'),
+  }
+}

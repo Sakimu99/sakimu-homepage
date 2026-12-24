@@ -28,6 +28,17 @@ export type AdminOrderSortKey = 'newest' | 'oldest' | 'amount_desc' | 'amount_as
 export type AdminDateWindow = 'all' | '7d' | '30d'
 export declare const ADMIN_ORDER_SORT_KEYS: readonly AdminOrderSortKey[]
 export declare const ADMIN_DATE_WINDOWS: readonly AdminDateWindow[]
+export declare const ORDER_AGING_WARN_HOURS: number
+export declare const ORDER_AGING_URGENT_HOURS: number
+
+export type OrderAgingTier = 'none' | 'fresh' | 'warn' | 'urgent'
+
+export interface OrderAgingInfo {
+  isPending: boolean
+  elapsedHours: number
+  tier: OrderAgingTier
+  label: string
+}
 
 export interface FilteredOrdersSummary {
   matchedCount: number
@@ -55,3 +66,9 @@ export declare function filterOrdersByDateWindow<T extends AdminOrderLike>(
   nowMs?: number,
 ): T[]
 export declare function summarizeFilteredOrders(orders: readonly AdminOrderLike[]): FilteredOrdersSummary
+export declare function classifyOrderAging(order: AdminOrderLike | null | undefined, nowMs?: number): OrderAgingInfo
+export declare function filterAgingPendingOrders<T extends AdminOrderLike>(
+  orders: readonly T[],
+  thresholdHours?: number,
+  nowMs?: number,
+): T[]
