@@ -6,6 +6,7 @@ import {
   CalendarClock,
   Check,
   Copy,
+  Download,
   FileText,
   Flower2,
   Mail,
@@ -27,6 +28,7 @@ import {
   BRIEF_TIMELINES,
   MAX_BRIEF_GOAL_CHARS,
   MAX_BRIEF_REF_CHARS,
+  buildBriefMarkdownDocument,
   buildProjectBrief,
   parseBriefDeepLink,
   type BriefDeepLinkPreset,
@@ -68,6 +70,7 @@ const MATERIALS = [
 
 function BriefBuilderSection({ preset }: { preset: BriefDeepLinkPreset }) {
   const briefCopyTimerRef = useRef<number | undefined>(undefined)
+  const activeBlobUrlsRef = useRef<Set<string>>(new Set())
   const mountedRef = useRef(true)
 
   const [briefType, setBriefType] = useState<string>(preset.projectType ?? BRIEF_PROJECT_TYPES[3].value)
@@ -81,9 +84,12 @@ function BriefBuilderSection({ preset }: { preset: BriefDeepLinkPreset }) {
 
   useEffect(() => {
     mountedRef.current = true
+    const blobUrls = activeBlobUrlsRef.current
     return () => {
       mountedRef.current = false
       if (briefCopyTimerRef.current) window.clearTimeout(briefCopyTimerRef.current)
+      for (const url of blobUrls) URL.revokeObjectURL(url)
+      blobUrls.clear()
     }
   }, [])
 
@@ -108,6 +114,44 @@ function BriefBuilderSection({ preset }: { preset: BriefDeepLinkPreset }) {
     briefCopyTimerRef.current = window.setTimeout(() => {
       if (mountedRef.current) setBriefStatus('')
     }, 2400)
+  }
+
+  function handleDownloadBriefMd() {
+    const { filename, markdown } = buildBriefMarkdownDocument({
+      projectType: briefType,
+      scale: briefScale,
+      timeline: briefTimeline,
+      budget: briefBudget,
+      goal: briefGoal,
+      reference: briefRef,
+    })
+    try {
+      const blob = new Blob([markdown], { type: 'text/markdown;charset=utf-8' })
+      const objectUrl = URL.createObjectURL(blob)
+      activeBlobUrlsRef.current.add(objectUrl)
+      try {
+        const anchor = document.createElement('a')
+        anchor.href = objectUrl
+        anchor.download = filename
+        anchor.style.display = 'none'
+        document.body.appendChild(anchor)
+        anchor.click()
+        anchor.remove()
+      } finally {
+        window.setTimeout(() => {
+          if (activeBlobUrlsRef.current.delete(objectUrl)) {
+            URL.revokeObjectURL(objectUrl)
+          }
+        }, 1000)
+      }
+      setBriefStatus(`已下载需求简报（${filename}）`)
+      if (briefCopyTimerRef.current) window.clearTimeout(briefCopyTimerRef.current)
+      briefCopyTimerRef.current = window.setTimeout(() => {
+        if (mountedRef.current) setBriefStatus('')
+      }, 2400)
+    } catch {
+      setBriefStatus('无法自动下载文件，请使用「复制需求简报」按钮')
+    }
   }
 
   function handleResetBrief() {
@@ -313,6 +357,15 @@ function BriefBuilderSection({ preset }: { preset: BriefDeepLinkPreset }) {
                 >
                   <Copy className="h-3.5 w-3.5" aria-hidden="true" />
                   复制需求简报
+                </button>
+                <button
+                  type="button"
+                  data-brief-download
+                  onClick={handleDownloadBriefMd}
+                  className="inline-flex items-center justify-center gap-1.5 rounded-2xl border border-purple-200 bg-purple-50/70 px-4 py-2.5 text-xs font-bold text-[#6f48a3] transition-colors hover:border-[#8b5fbf] hover:bg-purple-50"
+                >
+                  <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                  下载简报 (.md)
                 </button>
                 <Link
                   to={brief.estimatorHref}

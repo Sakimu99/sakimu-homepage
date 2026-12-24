@@ -248,13 +248,16 @@ async function runWithNodePlaywright(chromium, origin) {
           const estHref = (await page.locator('[data-brief-to-estimator]').getAttribute('href')) || ''
           await page.click('[data-brief-copy]')
           const briefStatus = (await page.locator('[data-brief-status]').textContent()) || ''
+          await page.click('[data-brief-download]')
+          const briefDlStatus = (await page.locator('[data-brief-status]').textContent()) || ''
           if (
             !previewText.includes('项目类型：管理系统') ||
             !previewText.includes('内部审批与监控告警中台') ||
             !estHref.includes('est_type=admin-ops') ||
-            !briefStatus.includes('已复制')
+            !briefStatus.includes('已复制') ||
+            !briefDlStatus.includes('sakimu-project-brief.md')
           ) {
-            failures.push(`${vpName} /contact brief builder failed (href=${estHref}, status=${briefStatus})`)
+            failures.push(`${vpName} /contact brief builder failed (href=${estHref}, status=${briefStatus}, dl=${briefDlStatus})`)
           }
         }
         if (spec.path === '/services') {
@@ -547,13 +550,16 @@ async function runWithNodePlaywright(chromium, origin) {
     await e2ePage.click(`[data-copy-followup="${createdOrderNo}"]`)
     await e2ePage.locator(`[data-copy-followup="${createdOrderNo}"]`, { hasText: '已复制文案' }).waitFor({ timeout: 5000 })
     await e2ePage.locator('[role="status"]', { hasText: `已复制订单 ${createdOrderNo} 的待付跟进文案` }).waitFor({ timeout: 5000 })
+    await e2ePage.click('[data-admin-copy-reconciliation]')
+    await e2ePage.locator('[data-admin-copy-reconciliation]', { hasText: '已复制汇总' }).waitFor({ timeout: 5000 })
+    await e2ePage.locator('[role="status"]', { hasText: '已复制财务对账汇总' }).waitFor({ timeout: 5000 })
     e2ePage.off('request', onFollowUpReq)
     if (agingPressedOn !== 'true' || !agingEmptyVisible || agingPressedOff !== 'false' || followUpApiHits !== 0) {
       failures.push(
-        `e2e: admin aging filter / follow-up copy failed (on=${agingPressedOn}, empty=${agingEmptyVisible}, off=${agingPressedOff}, apiHits=${followUpApiHits})`,
+        `e2e: admin aging filter / follow-up / reconciliation copy failed (on=${agingPressedOn}, empty=${agingEmptyVisible}, off=${agingPressedOff}, apiHits=${followUpApiHits})`,
       )
     } else {
-      console.log('  ✓ e2e     admin >24h aging filter + pending follow-up copy (0 API reqs)')
+      console.log('  ✓ e2e     admin >24h aging + follow-up copy + reconciliation copy (0 API reqs)')
     }
     await e2ePage.selectOption('[data-admin-sort]', 'amount_desc')
     await e2ePage.selectOption('[data-admin-sort]', 'status')
@@ -562,6 +568,11 @@ async function runWithNodePlaywright(chromium, origin) {
     await e2ePage.locator(`text=${createdOrderNo}`).first().waitFor({ timeout: 5000 })
     await e2ePage.click(`[data-order-detail="${createdOrderNo}"]`)
     await e2ePage.locator('[role="dialog"]', { hasText: '审计事件时间线' }).waitFor({ timeout: 5000 })
+    const lifecycleCount = await e2ePage.locator('[data-order-lifecycle] [data-lifecycle-step]').count()
+    const payStepState = await e2ePage.locator('[data-lifecycle-step="payment"]').getAttribute('data-lifecycle-state')
+    if (lifecycleCount !== 3 || payStepState !== 'active') {
+      failures.push(`e2e: admin order detail lifecycle timeline invalid (steps=${lifecycleCount}, payState=${payStepState})`)
+    }
     await e2ePage.click(`[data-drawer-copy-order-no="${createdOrderNo}"]`)
     await e2ePage.locator(`[data-drawer-copy-order-no="${createdOrderNo}"]`, { hasText: '已复制单号' }).waitFor({ timeout: 5000 })
     await e2ePage.keyboard.press('Escape')
@@ -729,8 +740,10 @@ with sync_playwright() as p:
                 est_href = page.locator("[data-brief-to-estimator]").get_attribute("href") or ""
                 page.click("[data-brief-copy]")
                 brief_st = page.locator("[data-brief-status]").text_content() or ""
-                if "项目类型：管理系统" not in prev_txt or "内部审批与监控告警中台" not in prev_txt or "est_type=admin-ops" not in est_href or "已复制" not in brief_st:
-                    failures.append(f"{vp_name} /contact brief builder failed (href={est_href}, status={brief_st})")
+                page.click("[data-brief-download]")
+                brief_dl = page.locator("[data-brief-status]").text_content() or ""
+                if "项目类型：管理系统" not in prev_txt or "内部审批与监控告警中台" not in prev_txt or "est_type=admin-ops" not in est_href or "已复制" not in brief_st or "sakimu-project-brief.md" not in brief_dl:
+                    failures.append(f"{vp_name} /contact brief builder failed (href={est_href}, status={brief_st}, dl={brief_dl})")
             if route == "/services":
                 if page.locator("[data-compare-row]").count() != 4:
                     failures.append(f"{vp_name} /services comparison matrix did not render 4 rows")
@@ -947,11 +960,14 @@ with sync_playwright() as p:
     e2e_page.click(f'[data-copy-followup="{created_no}"]')
     e2e_page.locator(f'[data-copy-followup="{created_no}"]', has_text="已复制文案").wait_for(timeout=5000)
     e2e_page.locator('[role="status"]', has_text=f"已复制订单 {created_no} 的待付跟进文案").wait_for(timeout=5000)
+    e2e_page.click('[data-admin-copy-reconciliation]')
+    e2e_page.locator('[data-admin-copy-reconciliation]', has_text="已复制汇总").wait_for(timeout=5000)
+    e2e_page.locator('[role="status"]', has_text="已复制财务对账汇总").wait_for(timeout=5000)
     e2e_page.remove_listener("request", on_fu_req)
     if aging_on != "true" or not aging_empty or aging_off != "false" or fu_api_hits:
-        failures.append(f"e2e: admin aging filter / follow-up copy failed (on={aging_on}, empty={aging_empty}, off={aging_off}, apiHits={len(fu_api_hits)})")
+        failures.append(f"e2e: admin aging filter / follow-up / reconciliation copy failed (on={aging_on}, empty={aging_empty}, off={aging_off}, apiHits={len(fu_api_hits)})")
     else:
-        print("  ✓ e2e     admin >24h aging filter + pending follow-up copy (0 API reqs)")
+        print("  ✓ e2e     admin >24h aging + follow-up copy + reconciliation copy (0 API reqs)")
     e2e_page.select_option('[data-admin-sort]', "amount_desc")
     e2e_page.select_option('[data-admin-sort]', "status")
     e2e_page.select_option('[data-admin-sort]', "newest")
@@ -959,6 +975,10 @@ with sync_playwright() as p:
     e2e_page.locator(f"text={created_no}").first.wait_for(timeout=5000)
     e2e_page.click(f'[data-order-detail="{created_no}"]')
     e2e_page.locator('[role="dialog"]', has_text="审计事件时间线").wait_for(timeout=5000)
+    lc_cnt = e2e_page.locator('[data-order-lifecycle] [data-lifecycle-step]').count()
+    lc_pay = e2e_page.locator('[data-lifecycle-step="payment"]').get_attribute("data-lifecycle-state")
+    if lc_cnt != 3 or lc_pay != "active":
+        failures.append(f"e2e: admin order detail lifecycle timeline invalid (steps={lc_cnt}, payState={lc_pay})")
     e2e_page.click(f'[data-drawer-copy-order-no="{created_no}"]')
     e2e_page.locator(f'[data-drawer-copy-order-no="{created_no}"]', has_text="已复制单号").wait_for(timeout=5000)
     e2e_page.keyboard.press("Escape")

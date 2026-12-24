@@ -27,10 +27,12 @@ import {
   summarizeFilteredOrders,
 } from '../shared/filters.js'
 import {
+  BRIEF_MARKDOWN_FILENAME,
   BRIEF_PROJECT_TYPES,
   MAX_BRIEF_DEEP_LINK_QUERY_CHARS,
   MAX_BRIEF_GOAL_CHARS,
   buildBriefDeepLink,
+  buildBriefMarkdownDocument,
   buildProjectBrief,
   parseBriefDeepLink,
   sanitizeBriefText,
@@ -46,6 +48,8 @@ import {
 } from '../shared/order-analytics.js'
 import {
   MAX_RECEIPT_FIELD_CHARS,
+  buildOrderLifecycleSteps,
+  formatAdminReconciliationSummary,
   formatDepositReceiptText,
   formatFollowUpReminderText,
   formatReceiptAmountYuan,
@@ -700,5 +704,97 @@ describe('case-study & admin order filter helpers', () => {
     const empty = formatFollowUpReminderText(null)
     assert.equal(empty.amountYuan, '0.00')
     assert.ok(empty.reminderText.startsWith('您好：'))
+  })
+
+  it('computes integer-cent financial reconciliation summaries without float drift, leaks, or empty crashes', () => {
+    const nowMs = Date.parse('2026-12-25T04:00:00.000Z')
+    const empty = formatAdminReconciliationSummary([], [], { nowMs })
+    assert.equal(empty.filteredCount, 0)
+    assert.equal(empty.paidYuan, '0.00')
+    assert.equal(empty.refundedYuan, '0.00')
+    assert.equal(empty.netPaidYuan, '0.00')
+    assert.ok(empty.summaryText.includes('当前筛选范围内无订单'))
+
+    const orders = [
+      { status: 'PAID', amount: '0.10', refunded_amount: '0.00', buyer: { type: 'AI 应用', contact: '13800001111' } },
+      { status: 'PARTIALLY_REFUNDED', amount: '0.20', refunded_amount: '0.05', buyer: { type: 'AI 应用' } },
+      { status: 'REFUNDED', amount: '5.00', refunded_amount: '5.00', buyer: { type: '管理系统' } },
+      {
+        status: 'PENDING',
+        amount: '5.00',
+        created_at: '2026-12-23T00:00:00.000Z', // > 24h aging
+        buyer: { type: '小程序' },
+      },
+      { status: 'CLOSED', amount: '5.00', buyer: { type: '小程序' } },
+    ]
+
+    const rec = formatAdminReconciliationSummary(orders, orders, {
+      statusLabel: '全部订单\x00',
+      dateWindowLabel: '近 7 天',
+      agingOnly: false,
+      query: 'AI\n测试',
+      nowMs,
+    })
+
+    // Gross paid: 10 + 20 + 500 = 530 cents (5.30); refunded: 5 + 500 = 505 cents (5.05); net: 25 cents (0.25)
+    assert.equal(rec.paidCents, 530)
+    assert.equal(rec.refundedCents, 505)
+    assert.equal(rec.netPaidCents, 25)
+    assert.equal(rec.paidYuan, '5.30')
+    assert.equal(rec.refundedYuan, '5.05')
+    assert.equal(rec.netPaidYuan, '0.25')
+    assert.equal(rec.pendingCount, 1)
+    assert.equal(rec.agingPendingCount, 1)
+    assert.equal(rec.closedCount, 1)
+    assert.ok(rec.summaryText.includes('已支付总额 ¥5.30 CNY'))
+    assert.ok(rec.summaryText.includes('已退款总额 ¥5.05 CNY'))
+    assert.ok(rec.summaryText.includes('净实收 ¥0.25 CNY'))
+    assert.ok(rec.summaryText.includes('AI 应用：2 单（已付 2）｜净实收 ¥0.25 CNY'))
+    assert.ok(!rec.summaryText.includes('13800001111'))
+
+    // Lifecycle timeline steps for PENDING vs PARTIALLY_REFUNDED
+    const pendingSteps = buildOrderLifecycleSteps({
+      out_trade_no: 'SM1',
+      status: 'PENDING',
+      amount: '5.00',
+      created_at: '2026-12-24T04:00:00.000Z',
+    })
+    assert.deepEqual(
+      pendingSteps.map((s) => `${s.id}:${s.state}`),
+      ['created:done', 'payment:active', 'refund:muted'],
+    )
+
+    const partialSteps = buildOrderLifecycleSteps({
+      out_trade_no: 'SM2',
+      status: 'PARTIALLY_REFUNDED',
+      amount: '5.00',
+      refunded_amount: '1.50',
+      created_at: '2026-12-24T04:00:00.000Z',
+      paid_at: '2026-12-24T04:05:00.000Z',
+      refunds: [{ amount: '1.50', refunded_at: '2026-12-24T05:00:00.000Z' }],
+    })
+    assert.deepEqual(
+      partialSteps.map((s) => `${s.id}:${s.state}`),
+      ['created:done', 'payment:done', 'refund:warn'],
+    )
+    assert.equal(partialSteps[2].detail, '已退 ¥1.50')
+  })
+
+  it('builds sanitized downloadable Markdown brief documents with fixed safe filename and HTML/pipe escaping', () => {
+    const doc = buildBriefMarkdownDocument({
+      projectType: 'AI 应用',
+      scale: '标准业务版',
+      timeline: '常规排期 (3~6 周)',
+      budget: '¥1万 ~ ¥3万',
+      goal: '构建 <script>alert(1)</script> | 知识库\x00检索',
+      reference: '`https://sakimu.cn`',
+    })
+    assert.equal(doc.filename, BRIEF_MARKDOWN_FILENAME)
+    assert.equal(doc.filename, 'sakimu-project-brief.md')
+    assert.ok(doc.markdown.startsWith('# 项目需求简报 · 咲梦信息科技工作室'))
+    assert.ok(doc.markdown.includes('| 项目类型 | AI 应用 |'))
+    assert.ok(doc.markdown.includes('&lt;script&gt;alert(1)&lt;/script&gt; \\| 知识库检索'))
+    assert.ok(!doc.markdown.includes('<script>'))
+    assert.ok(doc.markdown.includes('\\`https://sakimu.cn\\`'))
   })
 })

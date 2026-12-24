@@ -1,6 +1,7 @@
 export declare const MAX_BRIEF_GOAL_CHARS: number
 export declare const MAX_BRIEF_REF_CHARS: number
 export declare const MAX_BRIEF_DEEP_LINK_QUERY_CHARS: number
+export declare const BRIEF_MARKDOWN_FILENAME: string
 
 export interface BriefProjectTypeOption {
   readonly value: string
@@ -44,7 +45,14 @@ export interface BriefDeepLinkPreset {
   reference: string
 }
 
+export interface BriefMarkdownDocument {
+  filename: string
+  markdown: string
+  brief: ProjectBriefResult
+}
+
 export declare function sanitizeBriefText(raw: unknown, maxChars?: number): string
 export declare function buildProjectBrief(input?: ProjectBriefInput): ProjectBriefResult
 export declare function buildBriefDeepLink(input?: ProjectBriefInput): string
 export declare function parseBriefDeepLink(search?: string): BriefDeepLinkPreset
+export declare function buildBriefMarkdownDocument(input?: ProjectBriefInput): BriefMarkdownDocument

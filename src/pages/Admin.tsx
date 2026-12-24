@@ -52,7 +52,11 @@ import {
   computeFilteredShareSummary,
   computeProjectTypeBreakdown,
 } from '../../shared/order-analytics.js'
-import { formatFollowUpReminderText } from '../../shared/receipt.js'
+import {
+  buildOrderLifecycleSteps,
+  formatAdminReconciliationSummary,
+  formatFollowUpReminderText,
+} from '../../shared/receipt.js'
 
 const TOKEN_KEY = 'sakimu.admin.token'
 
@@ -174,8 +178,10 @@ export default function Admin() {
   const [detailOrder, setDetailOrder] = useState<AdminOrder | null>(null)
   const [copiedOrderNo, setCopiedOrderNo] = useState('')
   const [copiedFollowUpOrderNo, setCopiedFollowUpOrderNo] = useState('')
+  const [copiedReconciliation, setCopiedReconciliation] = useState(false)
   const copyTimerRef = useRef<number | undefined>(undefined)
   const followUpTimerRef = useRef<number | undefined>(undefined)
+  const reconcileTimerRef = useRef<number | undefined>(undefined)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
@@ -233,6 +239,7 @@ export default function Admin() {
       actionControllerRef.current?.abort()
       if (copyTimerRef.current !== undefined) window.clearTimeout(copyTimerRef.current)
       if (followUpTimerRef.current !== undefined) window.clearTimeout(followUpTimerRef.current)
+      if (reconcileTimerRef.current !== undefined) window.clearTimeout(reconcileTimerRef.current)
     }
   }, [])
 
@@ -296,6 +303,7 @@ export default function Admin() {
     setSortKey('newest')
     setCopiedOrderNo('')
     setCopiedFollowUpOrderNo('')
+    setCopiedReconciliation(false)
     setDetailOrder(null)
     setBillUrl('')
     setNotice('')
@@ -434,6 +442,37 @@ export default function Admin() {
     [filteredOrders, orders],
   )
   const typeBreakdown = useMemo(() => computeProjectTypeBreakdown(filteredOrders), [filteredOrders])
+  const detailLifecycle = useMemo(
+    () => (detailOrder ? buildOrderLifecycleSteps(detailOrder) : []),
+    [detailOrder],
+  )
+
+  async function handleCopyReconciliation() {
+    const statusLabel = STATUS_OPTIONS.find((opt) => opt.value === status)?.label ?? '全部订单'
+    const dateWindowLabel = DATE_WINDOW_OPTIONS.find((opt) => opt.value === dateWindow)?.label ?? '全部时间'
+    const summary = formatAdminReconciliationSummary(filteredOrders, orders, {
+      statusLabel,
+      dateWindowLabel,
+      agingOnly,
+      query: searchQuery,
+      nowMs,
+    })
+    const ok = await copyTextSafe(summary.summaryText)
+    if (!ok) {
+      setError('无法自动复制对账汇总，请检查浏览器剪贴板权限')
+      return
+    }
+    setError('')
+    setCopiedReconciliation(true)
+    setNotice(
+      `已复制财务对账汇总（${summary.filteredCount} 笔 · 净实收 ¥${summary.netPaidYuan} CNY）`,
+    )
+    if (reconcileTimerRef.current !== undefined) window.clearTimeout(reconcileTimerRef.current)
+    reconcileTimerRef.current = window.setTimeout(() => {
+      setCopiedReconciliation(false)
+      reconcileTimerRef.current = undefined
+    }, 2200)
+  }
 
   return (
     <main className="min-h-screen bg-[#faf7fc]">
@@ -720,10 +759,26 @@ export default function Admin() {
                     （¥{filteredShare.filteredPaidAmount} / ¥{filteredShare.totalPaidAmount}）
                   </span>
                 </div>
-                <span className="font-semibold text-[#6f48a3]">
-                  当前筛选 CSV 预览：将导出 {filteredShare.exportableCsvRows} 条
-                  {filteredShare.csvTruncated ? '（已按 500 条上限截断）' : ''}
-                </span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-semibold text-[#6f48a3]">
+                    当前筛选 CSV 预览：将导出 {filteredShare.exportableCsvRows} 条
+                    {filteredShare.csvTruncated ? '（已按 500 条上限截断）' : ''}
+                  </span>
+                  <button
+                    type="button"
+                    data-admin-copy-reconciliation
+                    aria-live="polite"
+                    onClick={() => void handleCopyReconciliation()}
+                    className="inline-flex items-center gap-1 rounded-full border border-purple-200 bg-white px-3 py-1 text-[11px] font-semibold text-[#6f48a3] transition-colors hover:border-[#8b5fbf] hover:bg-purple-50"
+                  >
+                    {copiedReconciliation ? (
+                      <Check className="h-3 w-3 text-emerald-600" aria-hidden="true" />
+                    ) : (
+                      <Copy className="h-3 w-3" aria-hidden="true" />
+                    )}
+                    <span>{copiedReconciliation ? '已复制汇总' : '复制对账汇总'}</span>
+                  </button>
+                </div>
               </div>
             )}
 
@@ -1018,6 +1073,36 @@ export default function Admin() {
 
           {detailOrder && (
             <div className="space-y-4 text-xs text-[#4b4e9b]">
+              <section aria-label="订单生命周期进度" className="rounded-2xl border border-pink-100 bg-white p-3.5">
+                <h3 className="text-[11px] font-black text-[#2e3060]">订单生命周期</h3>
+                <ol data-order-lifecycle className="mt-2.5 grid gap-2 sm:grid-cols-3">
+                  {detailLifecycle.map((step, idx) => (
+                    <li
+                      key={step.id}
+                      data-lifecycle-step={step.id}
+                      data-lifecycle-state={step.state}
+                      className={`min-w-0 rounded-xl border px-3 py-2 ${
+                        step.state === 'done'
+                          ? 'border-emerald-200 bg-emerald-50/50'
+                          : step.state === 'active'
+                            ? 'border-amber-200 bg-amber-50/60'
+                            : step.state === 'warn'
+                              ? 'border-purple-200 bg-purple-50/60'
+                              : 'border-pink-100 bg-[#faf7fc]'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-1 text-[11px] font-bold text-[#2e3060]">
+                        <span>
+                          {idx + 1}. {step.label}
+                        </span>
+                      </div>
+                      <div className="mt-0.5 truncate text-[11px] font-semibold text-[#e2548f]">{step.detail}</div>
+                      <div className="mt-0.5 break-all text-[10px] text-[#8b8fd0]">{step.time}</div>
+                    </li>
+                  ))}
+                </ol>
+              </section>
+
               <dl className="grid grid-cols-2 gap-2 rounded-2xl bg-[#fffafc] p-4">
                 <div>
                   <dt className="text-[11px] text-[#8b8fd0]">状态</dt>

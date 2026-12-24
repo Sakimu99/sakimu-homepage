@@ -6,6 +6,7 @@ import { buildEstimatorDeepLink } from './estimator.js'
 export const MAX_BRIEF_GOAL_CHARS = 300
 export const MAX_BRIEF_REF_CHARS = 160
 export const MAX_BRIEF_DEEP_LINK_QUERY_CHARS = 1024
+export const BRIEF_MARKDOWN_FILENAME = 'sakimu-project-brief.md'
 
 export const BRIEF_PROJECT_TYPES = Object.freeze([
   Object.freeze({ value: '网站 / 官网', estimatorTypeId: 'web-fullstack' }),
@@ -180,5 +181,60 @@ export function parseBriefDeepLink(search = '') {
     budget,
     goal,
     reference,
+  }
+}
+
+function escapeMarkdownText(raw) {
+  return String(raw ?? '')
+    .replaceAll('\\', '\\\\')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('|', '\\|')
+    .replaceAll('`', '\\`')
+}
+
+/**
+ * 生成可下载的规范 Markdown 项目需求简报文档（严格清洗控制字符与 Markdown/HTML 注入，固定安全文件名）。
+ */
+export function buildBriefMarkdownDocument(input = {}) {
+  const brief = buildProjectBrief(input)
+  const safeGoal = brief.goal
+    ? escapeMarkdownText(brief.goal)
+    : '（待补充：一句话描述希望解决的业务问题与核心功能）'
+  const safeRef = brief.reference ? escapeMarkdownText(brief.reference) : '（暂无，可在后续沟通中补充截图或参考链接）'
+
+  const lines = [
+    '# 项目需求简报 · 咲梦信息科技工作室',
+    '',
+    '> 本需求简报由 https://sakimu.cn/contact 本地离线生成，可直接附于邮件或协作文档中沟通方案。',
+    '',
+    '## 1. 基础信息',
+    '',
+    '| 项目 | 内容 |',
+    '| --- | --- |',
+    `| 项目类型 | ${escapeMarkdownText(brief.projectType)} |`,
+    `| 目标规模 | ${escapeMarkdownText(brief.scale)} |`,
+    `| 期望周期 | ${escapeMarkdownText(brief.timeline)} |`,
+    `| 参考预算 | ${escapeMarkdownText(brief.budget)} |`,
+    '',
+    '## 2. 核心诉求',
+    '',
+    safeGoal,
+    '',
+    '## 3. 参考案例 / 链接',
+    '',
+    safeRef,
+    '',
+    '## 4. 下一步沟通建议',
+    '',
+    '- 将本文件或摘要发送至 `Sakimu99@qq.com`（通常 24 小时内回复）',
+    '- 如需优先锁定排期，可前往 https://sakimu.cn/#deposit 支付 ¥5.00 定金（开工前随时可退，尾款全额抵扣）',
+    '',
+  ]
+
+  return {
+    filename: BRIEF_MARKDOWN_FILENAME,
+    markdown: lines.join('\n'),
+    brief,
   }
 }
