@@ -58,8 +58,14 @@ import {
   computeRefundAndNetMetrics,
   enrichAdminStats,
   escapeCsvField,
+  evaluateAdminOrderAnomalies,
   sanitizeCsvCell,
 } from '../shared/order-analytics.js'
+import {
+  SERVICE_DELIVERABLE_CATEGORIES,
+  SERVICE_DELIVERABLE_MATRIX,
+  filterServiceDeliverables,
+} from '../shared/service-matrix.js'
 import {
   MAX_RECEIPT_FIELD_CHARS,
   buildOrderLifecycleSteps,
@@ -1242,5 +1248,72 @@ describe('case-study & admin order filter helpers', () => {
     assert.equal(clamped.truncated, true)
     assert.ok(clamped.byteLength <= 1024)
     assert.ok(!clamped.markdown.includes('\uFFFD'))
+  })
+
+  it('evaluates Admin order anomalies (REFUND_SPIKE, STALE_PENDING_BACKLOG, SLOW_CONVERSION_P95, LOW_CONVERSION_RATE) deterministically', () => {
+    const refNow = Date.parse('2026-12-25T12:00:00.000Z')
+    const empty = evaluateAdminOrderAnomalies([], { nowMs: refNow })
+    assert.equal(empty.status, 'healthy')
+    assert.deepEqual(empty.alerts, [])
+
+    // Healthy orders: 100% paid fast, 0 refunds, 0 stale
+    const healthy = evaluateAdminOrderAnomalies(
+      [
+        { status: 'PAID', amount: '5.00', created_at: '2026-12-25T10:00:00.000Z', paid_at: '2026-12-25T10:05:00.000Z' },
+        { status: 'PAID', amount: '5.00', created_at: '2026-12-25T10:10:00.000Z', paid_at: '2026-12-25T10:14:00.000Z' },
+      ],
+      { nowMs: refNow },
+    )
+    assert.equal(healthy.status, 'healthy')
+    assert.equal(healthy.alerts.length, 0)
+
+    // Attention state: stale pending backlog (2 stale) + slow P95 (>= 120m) + low conversion (< 30% on 8 orders)
+    const attentionOrders = [
+      { status: 'PAID', amount: '5.00', created_at: '2026-12-25T08:00:00.000Z', paid_at: '2026-12-25T10:30:00.000Z' }, // 150m
+      { status: 'PENDING', amount: '5.00', created_at: '2026-12-23T08:00:00.000Z' }, // stale >24h
+      { status: 'PENDING', amount: '5.00', created_at: '2026-12-23T09:00:00.000Z' }, // stale >24h
+      { status: 'CLOSED', amount: '5.00', created_at: '2026-12-24T08:00:00.000Z' },
+      { status: 'CLOSED', amount: '5.00', created_at: '2026-12-24T09:00:00.000Z' },
+      { status: 'CLOSED', amount: '5.00', created_at: '2026-12-24T10:00:00.000Z' },
+    ]
+    const attention = evaluateAdminOrderAnomalies(attentionOrders, { nowMs: refNow })
+    assert.equal(attention.status, 'attention')
+    const attCodes = attention.alerts.map((a) => a.code)
+    assert.ok(attCodes.includes('STALE_PENDING_BACKLOG'))
+    assert.ok(attCodes.includes('SLOW_CONVERSION_P95'))
+    assert.ok(attCodes.includes('LOW_CONVERSION_RATE'))
+    assert.ok(!attCodes.includes('REFUND_SPIKE'))
+
+    // Critical state: REFUND_SPIKE (2/4 = 50% >= 15% and refundedOrderCount >= 2)
+    const criticalOrders = [
+      { status: 'REFUNDED', amount: '5.00', refunded_amount: '5.00', created_at: '2026-12-25T09:00:00.000Z' },
+      { status: 'PARTIALLY_REFUNDED', amount: '10.00', refunded_amount: '3.00', created_at: '2026-12-25T09:30:00.000Z' },
+      { status: 'PAID', amount: '5.00', created_at: '2026-12-25T10:00:00.000Z', paid_at: '2026-12-25T10:02:00.000Z' },
+      { status: 'PAID', amount: '5.00', created_at: '2026-12-25T10:10:00.000Z', paid_at: '2026-12-25T10:12:00.000Z' },
+    ]
+    const critical = evaluateAdminOrderAnomalies(criticalOrders, { nowMs: refNow })
+    assert.equal(critical.status, 'critical')
+    assert.ok(critical.alerts.some((a) => a.code === 'REFUND_SPIKE' && a.severity === 'critical'))
+  })
+
+  it('filters /services SLA deliverable matrix by category and multi-token case-insensitive query', () => {
+    assert.equal(SERVICE_DELIVERABLE_CATEGORIES.length, 5)
+    const all = filterServiceDeliverables(SERVICE_DELIVERABLE_MATRIX)
+    assert.equal(all.matchedCount, SERVICE_DELIVERABLE_MATRIX.length)
+    assert.equal(all.activeCategory, '全部')
+
+    const byCat = filterServiceDeliverables(SERVICE_DELIVERABLE_MATRIX, { category: '源码与运维' })
+    assert.equal(byCat.matchedCount, 2)
+    assert.ok(byCat.items.every((r) => r.category === '源码与运维'))
+
+    const byQuery = filterServiceDeliverables(SERVICE_DELIVERABLE_MATRIX, { query: 'nda 发票' })
+    assert.equal(byQuery.matchedCount, 1)
+    assert.equal(byQuery.items[0].id, 'compliance-invoice-nda')
+
+    // Unknown category safely falls back to '全部'; unmatched query returns 0
+    const badCat = filterServiceDeliverables(SERVICE_DELIVERABLE_MATRIX, { category: '不存在的分类', query: 'csp' })
+    assert.equal(badCat.activeCategory, '全部')
+    assert.equal(badCat.matchedCount, 1)
+    assert.equal(filterServiceDeliverables(SERVICE_DELIVERABLE_MATRIX, { query: 'zzzznomatch' }).matchedCount, 0)
   })
 })

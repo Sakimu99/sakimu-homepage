@@ -306,6 +306,17 @@ async function runWithNodePlaywright(chromium, origin) {
           if (!matrixCopyStatus.includes('已复制 4 档服务方案对比清单')) {
             failures.push(`${vpName} /services matrix copy failed (status=${matrixCopyStatus})`)
           }
+          // 交付能力与 SLA 矩阵分类 + 关键词筛选与重置（0 网络请求）
+          await page.click('[data-sla-category="源码与运维"]')
+          const slaCatCount = await page.locator('[data-sla-item]').count()
+          await page.click('[data-sla-category="全部"]')
+          await page.fill('[data-sla-search]', 'NDA')
+          const slaSearchCount = await page.locator('[data-sla-item]').count()
+          await page.click('[data-sla-reset]')
+          const slaRestoredCount = await page.locator('[data-sla-item]').count()
+          if (slaCatCount !== 2 || slaSearchCount !== 1 || slaRestoredCount !== 8) {
+            failures.push(`${vpName} /services SLA matrix filter failed (cat=${slaCatCount}, search=${slaSearchCount}, restored=${slaRestoredCount})`)
+          }
         }
         if (spec.path === '/cases') {
           await page.click('[data-case-kind="AI 应用"]')
@@ -563,6 +574,11 @@ async function runWithNodePlaywright(chromium, origin) {
     const netMetricsText = (await e2ePage.locator('[data-admin-net-metrics]').textContent()) || ''
     if (!netMetricsText.includes('净实收') || !netMetricsText.includes('平均客单价 AOV') || !netMetricsText.includes('退款率')) {
       failures.push(`e2e: admin net/AOV/refund metrics missing: ${netMetricsText}`)
+    }
+    const anomalyStatus = await e2ePage.locator('[data-admin-anomaly-banner]').getAttribute('data-anomaly-status')
+    const anomalyText = (await e2ePage.locator('[data-admin-anomaly-banner]').textContent()) || ''
+    if (anomalyStatus !== 'healthy' || !anomalyText.includes('经营健康')) {
+      failures.push(`e2e: admin anomaly banner unexpected: status=${anomalyStatus} text=${anomalyText}`)
     }
     const latencyFunnelText = (await e2ePage.locator('[data-admin-latency-funnel]').textContent()) || ''
     const tierRowCount = await e2ePage.locator('[data-funnel-tier="管理系统"]').count()
@@ -847,6 +863,15 @@ with sync_playwright() as p:
                 mat_st = page.locator("[data-services-copy-status]").text_content() or ""
                 if "已复制 4 档服务方案对比清单" not in mat_st:
                     failures.append(f"{vp_name} /services matrix copy failed (status={mat_st})")
+                page.click('[data-sla-category="源码与运维"]')
+                sla_cat = page.locator('[data-sla-item]').count()
+                page.click('[data-sla-category="全部"]')
+                page.fill('[data-sla-search]', 'NDA')
+                sla_srch = page.locator('[data-sla-item]').count()
+                page.click('[data-sla-reset]')
+                sla_rest = page.locator('[data-sla-item]').count()
+                if sla_cat != 2 or sla_srch != 1 or sla_rest != 8:
+                    failures.append(f"{vp_name} /services SLA matrix filter failed (cat={sla_cat}, search={sla_srch}, restored={sla_rest})")
             if route == "/cases":
                 page.click('[data-case-kind="AI 应用"]')
                 if page.locator("[data-case-card]").count() != 1:
@@ -1040,6 +1065,10 @@ with sync_playwright() as p:
     net_txt = e2e_page.locator('[data-admin-net-metrics]').text_content() or ""
     if "净实收" not in net_txt or "平均客单价 AOV" not in net_txt or "退款率" not in net_txt:
         failures.append(f"e2e: admin net/AOV/refund metrics missing: {net_txt}")
+    anom_st = e2e_page.locator('[data-admin-anomaly-banner]').get_attribute("data-anomaly-status")
+    anom_txt = e2e_page.locator('[data-admin-anomaly-banner]').text_content() or ""
+    if anom_st != "healthy" or "经营健康" not in anom_txt:
+        failures.append(f"e2e: admin anomaly banner unexpected: status={anom_st} text={anom_txt}")
     lf_txt = e2e_page.locator('[data-admin-latency-funnel]').text_content() or ""
     tier_cnt = e2e_page.locator('[data-funnel-tier="管理系统"]').count()
     if "中位支付耗时" not in lf_txt or "P95 支付耗时" not in lf_txt or tier_cnt != 1:

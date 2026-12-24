@@ -1,11 +1,17 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router'
-import { ArrowRight, BadgeCheck, Calculator, Check, Clock3, Copy, FileCode2, Flower2, Layers, Mail, MapPin, Receipt } from 'lucide-react'
+import { ArrowRight, BadgeCheck, Calculator, Check, Clock3, Copy, FileCode2, Flower2, Layers, Mail, MapPin, Receipt, RotateCcw, Search } from 'lucide-react'
 import PageShell from '@/components/PageShell'
 import { usePageMeta } from '@/hooks/usePageMeta'
 import { ADDONS, PRICING_NOTES, SERVICE_COMPARISON_PACKAGES, SERVICES } from '@/data/services'
 import { COMPANY } from '@/data/legal'
 import { buildEstimatorDeepLink, formatServiceComparisonMarkdown } from '../../shared/estimator.js'
+import {
+  filterServiceDeliverables,
+  MAX_MATRIX_QUERY_CHARS,
+  SERVICE_DELIVERABLE_CATEGORIES,
+  SERVICE_DELIVERABLE_MATRIX,
+} from '../../shared/service-matrix.js'
 
 const SCOPE = ['网站建设', '小程序开发', 'Web 应用 / 管理系统', 'AI 应用', '移动应用', 'UI 设计']
 
@@ -38,8 +44,21 @@ export default function Services() {
   const [highlightedPkgId, setHighlightedPkgId] = useState<string>(SERVICE_COMPARISON_PACKAGES[2].id)
   const [matrixCopyStatus, setMatrixCopyStatus] = useState('')
   const [matrixCopied, setMatrixCopied] = useState(false)
+  const [slaCategory, setSlaCategory] = useState('全部')
+  const [slaQuery, setSlaQuery] = useState('')
   const copyTimerRef = useRef<number | undefined>(undefined)
   const mountedRef = useRef(true)
+
+  const filteredDeliverables = useMemo(
+    () => filterServiceDeliverables(SERVICE_DELIVERABLE_MATRIX, { category: slaCategory, query: slaQuery }),
+    [slaCategory, slaQuery],
+  )
+  const hasSlaFilter = slaCategory !== '全部' || Boolean(slaQuery.trim())
+
+  function handleResetSlaFilter() {
+    setSlaCategory('全部')
+    setSlaQuery('')
+  }
 
   useEffect(() => {
     mountedRef.current = true
@@ -315,6 +334,124 @@ export default function Services() {
               </tbody>
             </table>
           </div>
+        </div>
+      </section>
+
+      {/* 交付能力与 SLA 承诺矩阵实时筛选 */}
+      <section id="sla-matrix" aria-labelledby="sla-matrix-heading" data-service-sla-section className="py-12">
+        <div className="mx-auto max-w-6xl px-4">
+          <div className="reveal">
+            <span className="text-xs font-bold tracking-[0.3em] text-[#f27dab]">DELIVERY SLA MATRIX</span>
+            <h2 id="sla-matrix-heading" className="mt-3 text-2xl font-black text-[#2e3060] sm:text-3xl">
+              交付能力与 SLA 承诺矩阵
+            </h2>
+            <p className="mt-2 text-sm text-[#6b6e9e]">
+              按类别或关键词快速检索源码移交、响应时效、NDA 与验收标准，所有承诺均可写入正式合同。
+            </p>
+          </div>
+
+          <div className="mt-6 flex flex-col gap-3 rounded-3xl border border-pink-100 bg-white p-4 shadow-sm sm:flex-row sm:items-center sm:justify-between sm:p-5">
+            <div className="flex flex-wrap items-center gap-2" role="group" aria-label="按交付能力分类筛选">
+              {SERVICE_DELIVERABLE_CATEGORIES.map((category) => {
+                const active = slaCategory === category
+                return (
+                  <button
+                    key={category}
+                    type="button"
+                    data-sla-category={category}
+                    aria-pressed={active}
+                    onClick={() => setSlaCategory(category)}
+                    className={`rounded-full border px-3.5 py-1.5 text-xs font-bold transition-colors ${
+                      active
+                        ? 'border-[#e2548f] bg-gradient-to-r from-[#f27dab] to-[#8b5fbf] text-white'
+                        : 'border-pink-100 bg-[#fffafc] text-[#4b4e9b] hover:border-[#f27dab]'
+                    }`}
+                  >
+                    {category}
+                  </button>
+                )
+              })}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 sm:min-w-[260px]">
+              <label htmlFor="sla-matrix-search" className="sr-only">
+                搜索交付能力或 SLA 关键词
+              </label>
+              <div className="relative flex-1">
+                <Search
+                  className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#b8bad8]"
+                  aria-hidden="true"
+                />
+                <input
+                  id="sla-matrix-search"
+                  type="search"
+                  data-sla-search
+                  maxLength={MAX_MATRIX_QUERY_CHARS}
+                  value={slaQuery}
+                  onChange={(event) => setSlaQuery(event.target.value)}
+                  placeholder="搜索 NDA / 源码 / 质保 / 部署"
+                  className="w-full rounded-2xl border border-pink-100 bg-[#fffafc] py-2 pl-9 pr-3 text-base text-[#2e3060] outline-none placeholder:text-[#b8bad8] focus:border-[#f27dab] focus:bg-white sm:text-xs"
+                />
+              </div>
+              {hasSlaFilter && (
+                <button
+                  type="button"
+                  data-sla-reset
+                  onClick={handleResetSlaFilter}
+                  className="inline-flex items-center gap-1 rounded-2xl border border-[#e8dff0] px-3 py-2 text-xs font-semibold text-[#8b8fd0] transition-colors hover:border-[#f27dab] hover:text-[#e2548f]"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                  重置
+                </button>
+              )}
+            </div>
+          </div>
+
+          <p
+            role="status"
+            aria-live="polite"
+            data-sla-count
+            className="mt-4 text-xs font-medium text-[#8b8fd0]"
+          >
+            共展示 {filteredDeliverables.matchedCount} / {filteredDeliverables.totalCount} 项交付能力与 SLA 标准
+          </p>
+
+          {filteredDeliverables.items.length === 0 ? (
+            <div className="mt-4 rounded-[1.75rem] border border-dashed border-pink-200 bg-white p-8 text-center">
+              <p className="text-sm font-bold text-[#2e3060]">没有找到匹配的交付标准</p>
+              <p className="mt-1 text-xs text-[#8b8fd0]">可以切换能力分类或清空关键词重新查看全部 SLA 承诺。</p>
+              <button
+                type="button"
+                data-sla-empty-reset
+                onClick={handleResetSlaFilter}
+                className="mt-4 inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-[#f27dab] to-[#8b5fbf] px-5 py-2 text-xs font-bold text-white shadow-sm"
+              >
+                <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                重置筛选
+              </button>
+            </div>
+          ) : (
+            <div className="mt-4 grid gap-4 md:grid-cols-2">
+              {filteredDeliverables.items.map((row) => (
+                <article
+                  key={row.id}
+                  data-sla-item={row.id}
+                  className="rounded-3xl border border-pink-100 bg-white p-5 shadow-sm"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="rounded-full bg-pink-50 px-2.5 py-0.5 text-[11px] font-bold text-[#e2548f]">
+                      {row.category}
+                    </span>
+                    <span className="rounded-full bg-purple-50 px-2.5 py-0.5 text-[11px] font-semibold text-[#6f48a3]">
+                      {row.sla}
+                    </span>
+                  </div>
+                  <h3 className="mt-3 text-sm font-black text-[#2e3060]">{row.title}</h3>
+                  <p className="mt-1.5 text-xs leading-relaxed text-[#6b6e9e]">{row.scope}</p>
+                </article>
+              ))}
+            </div>
+          )}
         </div>
       </section>
 

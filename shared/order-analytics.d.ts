@@ -149,3 +149,55 @@ export declare function buildAdminExecutiveDigestMarkdown(
   orders?: readonly unknown[],
   options?: AdminExecutiveDigestOptions,
 ): AdminExecutiveDigestResult
+
+export type AdminAnomalyCode =
+  | 'REFUND_SPIKE'
+  | 'STALE_PENDING_BACKLOG'
+  | 'SLOW_CONVERSION_P95'
+  | 'LOW_CONVERSION_RATE'
+
+export type AdminAnomalyOverallStatus = 'healthy' | 'attention' | 'critical'
+
+export interface AdminOrderAnomalyItem {
+  code: AdminAnomalyCode
+  severity: 'warn' | 'critical'
+  title: string
+  summary: string
+  action: string
+  actionLabel: string
+  filterPreset: {
+    status: string
+    agingOnly: boolean
+  }
+}
+
+export interface AdminOrderAnomalyOptions {
+  nowMs?: number
+  stalePendingHours?: number
+  refundRateThresholdPct?: number
+  minRefundedOrders?: number
+  minStalePendingOrders?: number
+  p95LatencyThresholdMinutes?: number
+  minConversionSampleOrders?: number
+  lowConversionThresholdPct?: number
+}
+
+export interface AdminOrderAnomalyReport {
+  status: AdminAnomalyOverallStatus
+  alerts: AdminOrderAnomalyItem[]
+  summaryText: string
+  metrics: {
+    totalOrders: number
+    paidOriginCount: number
+    refundedOrderCount: number
+    refundRatePct: number
+    stalePendingCount: number
+    p95LatencyMinutes: number | null
+    conversionRatePct: number
+  }
+}
+
+export declare function evaluateAdminOrderAnomalies(
+  orders?: readonly unknown[],
+  options?: AdminOrderAnomalyOptions,
+): AdminOrderAnomalyReport

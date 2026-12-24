@@ -680,3 +680,133 @@ export function buildAdminExecutiveDigestMarkdown(orders = [], options = {}) {
     tierCount: funnel.tiers.length,
   }
 }
+
+/**
+ * 评估后台订单健康态与 4 类核心经营异常（零分母安全、整数分精确）：
+ * - REFUND_SPIKE：退款率 >= 15% 且退款笔数 >= 2；
+ * - STALE_PENDING_BACKLOG：超时 > 24h 待支付订单 >= 2 笔；
+ * - SLOW_CONVERSION_P95：创建至支付 P95 >= 120 分钟；
+ * - LOW_CONVERSION_RATE：样本 >= 5 笔时付款转化率 < 30%。
+ */
+export function evaluateAdminOrderAnomalies(orders = [], options = {}) {
+  const list = Array.isArray(orders) ? orders.filter((o) => o && typeof o === 'object') : []
+  const refNow = typeof options.nowMs === 'number' && Number.isFinite(options.nowMs) ? options.nowMs : Date.now()
+  const staleHours =
+    typeof options.stalePendingHours === 'number' && Number.isFinite(options.stalePendingHours) && options.stalePendingHours > 0
+      ? options.stalePendingHours
+      : DEFAULT_STALE_PENDING_HOURS
+  const refundRateThresholdPct =
+    typeof options.refundRateThresholdPct === 'number' && Number.isFinite(options.refundRateThresholdPct)
+      ? options.refundRateThresholdPct
+      : 15
+  const minRefundedOrders =
+    typeof options.minRefundedOrders === 'number' && Number.isFinite(options.minRefundedOrders)
+      ? Math.max(1, Math.trunc(options.minRefundedOrders))
+      : 2
+  const minStalePendingOrders =
+    typeof options.minStalePendingOrders === 'number' && Number.isFinite(options.minStalePendingOrders)
+      ? Math.max(1, Math.trunc(options.minStalePendingOrders))
+      : 2
+  const p95ThresholdMinutes =
+    typeof options.p95LatencyThresholdMinutes === 'number' && Number.isFinite(options.p95LatencyThresholdMinutes)
+      ? options.p95LatencyThresholdMinutes
+      : 120
+  const minConversionSampleOrders =
+    typeof options.minConversionSampleOrders === 'number' && Number.isFinite(options.minConversionSampleOrders)
+      ? Math.max(1, Math.trunc(options.minConversionSampleOrders))
+      : 5
+  const lowConversionThresholdPct =
+    typeof options.lowConversionThresholdPct === 'number' && Number.isFinite(options.lowConversionThresholdPct)
+      ? options.lowConversionThresholdPct
+      : 30
+
+  const net = computeRefundAndNetMetrics(list)
+  const funnel = computeConversionLatencyAndTierFunnel(list)
+  const totalOrders = list.length
+  const conversionRatePct = totalOrders > 0 ? Number(((net.paidOriginCount / totalOrders) * 100).toFixed(1)) : 0
+
+  let stalePendingCount = 0
+  const staleThresholdMs = staleHours * MS_PER_HOUR
+  for (const order of list) {
+    if (order.status === 'PENDING' && typeof order.created_at === 'string' && order.created_at) {
+      const createdMs = Date.parse(order.created_at)
+      if (Number.isFinite(createdMs) && refNow - createdMs >= staleThresholdMs) {
+        stalePendingCount += 1
+      }
+    }
+  }
+
+  const alerts = []
+
+  if (net.refundedOrderCount >= minRefundedOrders && net.refundRatePct >= refundRateThresholdPct) {
+    alerts.push({
+      code: 'REFUND_SPIKE',
+      severity: 'critical',
+      title: '退款率异常偏高',
+      summary: `退款率达 ${net.refundRatePct.toFixed(1)}%（${net.refundedOrderCount}/${net.paidOriginCount} 笔，累计退 ¥${net.refundedAmount} CNY）`,
+      action: '复核近期退款原因并核对前期需求对齐流程',
+      actionLabel: '查看退款订单',
+      filterPreset: { status: 'REFUNDED', agingOnly: false },
+    })
+  }
+
+  if (stalePendingCount >= minStalePendingOrders) {
+    alerts.push({
+      code: 'STALE_PENDING_BACKLOG',
+      severity: stalePendingCount >= 5 ? 'critical' : 'warn',
+      title: `超 ${staleHours}h 待付订单积压`,
+      summary: `当前有 ${stalePendingCount} 笔待支付订单已超过 ${staleHours} 小时未付款`,
+      action: '切换到超期视图发送礼貌跟进文案或关闭过期单',
+      actionLabel: '筛选超期订单',
+      filterPreset: { status: 'PENDING', agingOnly: true },
+    })
+  }
+
+  if (funnel.p95Minutes !== null && funnel.p95Minutes >= p95ThresholdMinutes) {
+    alerts.push({
+      code: 'SLOW_CONVERSION_P95',
+      severity: 'warn',
+      title: '支付转化长尾耗时偏慢',
+      summary: `创建至支付 P95 达 ${funnel.p95Minutes.toFixed(1)} 分钟（中位数 ${funnel.medianMinutes !== null ? funnel.medianMinutes.toFixed(1) : '—'} 分钟）`,
+      action: '检查收银台拉起体验或提醒客户及时完成支付',
+      actionLabel: '查看已付订单',
+      filterPreset: { status: 'PAID', agingOnly: false },
+    })
+  }
+
+  if (totalOrders >= minConversionSampleOrders && conversionRatePct < lowConversionThresholdPct) {
+    alerts.push({
+      code: 'LOW_CONVERSION_RATE',
+      severity: 'warn',
+      title: '整体支付转化率偏低',
+      summary: `当前样本 ${totalOrders} 笔订单中付款转化率仅 ${conversionRatePct.toFixed(1)}%（阈值 ${lowConversionThresholdPct}%）`,
+      action: '排查待支付流失原因并复核定金页引导文案',
+      actionLabel: '查看待付订单',
+      filterPreset: { status: 'PENDING', agingOnly: false },
+    })
+  }
+
+  let status = 'healthy'
+  if (alerts.some((a) => a.severity === 'critical')) status = 'critical'
+  else if (alerts.length > 0) status = 'attention'
+
+  const summaryText =
+    status === 'healthy'
+      ? '经营健康：未检测到退款激增、超期积压、支付慢长尾或低转化异常。'
+      : `检测到 ${alerts.length} 项经营告警（${status === 'critical' ? '高优关注' : '需跟进'}）。`
+
+  return {
+    status,
+    alerts,
+    summaryText,
+    metrics: {
+      totalOrders,
+      paidOriginCount: net.paidOriginCount,
+      refundedOrderCount: net.refundedOrderCount,
+      refundRatePct: net.refundRatePct,
+      stalePendingCount,
+      p95LatencyMinutes: funnel.p95Minutes,
+      conversionRatePct,
+    },
+  }
+}

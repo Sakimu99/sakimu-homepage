@@ -56,6 +56,7 @@ import {
   computePeriodComparison,
   computeProjectTypeBreakdown,
   computeRefundAndNetMetrics,
+  evaluateAdminOrderAnomalies,
   MAX_CSV_EXPORT_ROWS,
 } from '../../shared/order-analytics.js'
 import {
@@ -474,6 +475,10 @@ export default function Admin() {
     () => computeConversionLatencyAndTierFunnel(filteredOrders),
     [filteredOrders],
   )
+  const orderAnomalies = useMemo(
+    () => evaluateAdminOrderAnomalies(orders, { stalePendingHours: ORDER_AGING_WARN_HOURS, nowMs }),
+    [orders, nowMs],
+  )
   const detailLifecycle = useMemo(
     () => (detailOrder ? buildOrderLifecycleSteps(detailOrder) : []),
     [detailOrder],
@@ -869,6 +874,59 @@ export default function Admin() {
                   </div>
                 ))}
               </div>
+            )}
+
+            {orders.length > 0 && (
+              <section
+                aria-label="经营异常告警看板"
+                role="status"
+                aria-live="polite"
+                data-admin-anomaly-banner
+                data-anomaly-status={orderAnomalies.status}
+                className={`mt-4 rounded-2xl border px-4 py-3 text-xs ${
+                  orderAnomalies.status === 'critical'
+                    ? 'border-rose-200 bg-rose-50 text-rose-800'
+                    : orderAnomalies.status === 'attention'
+                      ? 'border-amber-200 bg-amber-50 text-amber-900'
+                      : 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                }`}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-bold">{orderAnomalies.summaryText}</span>
+                  <span className="rounded-full bg-white/80 px-2.5 py-0.5 text-[11px] font-semibold">
+                    健康态：{orderAnomalies.status === 'critical' ? '高优告警' : orderAnomalies.status === 'attention' ? '需关注' : '正常'}
+                  </span>
+                </div>
+                {orderAnomalies.alerts.length > 0 && (
+                  <ul className="mt-2.5 space-y-2">
+                    {orderAnomalies.alerts.map((alert) => (
+                      <li
+                        key={alert.code}
+                        data-anomaly-code={alert.code}
+                        className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-white/85 px-3 py-2 text-[#2e3060]"
+                      >
+                        <div className="min-w-0">
+                          <span className="font-bold">{alert.title}</span>
+                          <span className="ml-2 text-[#6b6e9e]">{alert.summary}</span>
+                          <div className="mt-0.5 text-[11px] text-[#8b8fd0]">建议：{alert.action}</div>
+                        </div>
+                        <button
+                          type="button"
+                          data-anomaly-action={alert.code}
+                          onClick={() => {
+                            setDateWindow('all')
+                            setStatus(alert.filterPreset.status)
+                            setAgingOnly(alert.filterPreset.agingOnly)
+                          }}
+                          className="rounded-full border border-pink-200 bg-white px-3 py-1 text-[11px] font-bold text-[#e2548f] transition-colors hover:border-[#f27dab] hover:bg-pink-50"
+                        >
+                          {alert.actionLabel}
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </section>
             )}
 
             {orders.length > 0 && (
