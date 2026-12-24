@@ -242,3 +242,88 @@ export function computeFilteredShareSummary(filteredOrders = [], allOrders = [])
     csvTruncated: filteredCount > MAX_CSV_EXPORT_ROWS,
   }
 }
+
+const MS_PER_DAY = 24 * 60 * 60 * 1000
+
+function summarizePeriodBucket(orders) {
+  let totalCount = 0
+  let paidCount = 0
+  let paidCents = 0
+  for (const order of orders) {
+    totalCount += 1
+    if (PAID_REVENUE_STATUSES.has(order.status)) {
+      paidCount += 1
+      paidCents += toSafeAmountCents(order.amount)
+    }
+  }
+  const conversionPct = totalCount > 0 ? Number(((paidCount / totalCount) * 100).toFixed(1)) : 0
+  return {
+    totalCount,
+    paidCount,
+    paidCents,
+    paidAmount: (paidCents / 100).toFixed(2),
+    conversionPct,
+  }
+}
+
+function formatSignedCents(cents) {
+  const safe = Number.isFinite(cents) ? Math.trunc(cents) : 0
+  if (safe === 0) return '0.00'
+  const sign = safe > 0 ? '+' : '-'
+  return `${sign}${(Math.abs(safe) / 100).toFixed(2)}`
+}
+
+/**
+ * 周期环比对照（近 7 天 vs 前 7 天，或近 30 天 vs 前 30 天）：
+ * 严格整数分计算实收变化，上期为 0 时安全返回 deltaPaidPct=null（绝不产生 NaN/Infinity）。
+ */
+export function computePeriodComparison(orders = [], windowDays = 7, nowMs = Date.now()) {
+  const days = windowDays === 30 ? 30 : 7
+  const refNow = typeof nowMs === 'number' && Number.isFinite(nowMs) ? nowMs : Date.now()
+  const windowMs = days * MS_PER_DAY
+  const currentStart = refNow - windowMs
+  const priorStart = refNow - 2 * windowMs
+
+  const currentOrders = []
+  const priorOrders = []
+
+  if (Array.isArray(orders)) {
+    for (const order of orders) {
+      if (!order || typeof order !== 'object' || typeof order.created_at !== 'string' || !order.created_at) continue
+      const createdMs = Date.parse(order.created_at)
+      if (!Number.isFinite(createdMs) || createdMs > refNow) continue
+      if (createdMs >= currentStart) {
+        currentOrders.push(order)
+      } else if (createdMs >= priorStart) {
+        priorOrders.push(order)
+      }
+    }
+  }
+
+  const current = summarizePeriodBucket(currentOrders)
+  const prior = summarizePeriodBucket(priorOrders)
+  const deltaPaidCents = current.paidCents - prior.paidCents
+  const deltaPaidPct =
+    prior.paidCents > 0 ? Number((((current.paidCents - prior.paidCents) / prior.paidCents) * 100).toFixed(1)) : null
+  const deltaOrders = current.totalCount - prior.totalCount
+  const deltaPaidCount = current.paidCount - prior.paidCount
+  const deltaConversionPctPoints = Number((current.conversionPct - prior.conversionPct).toFixed(1))
+
+  let trend = 'flat'
+  if (prior.paidCents === 0 && current.paidCents > 0) trend = 'new'
+  else if (deltaPaidCents > 0) trend = 'up'
+  else if (deltaPaidCents < 0) trend = 'down'
+
+  return {
+    windowDays: days,
+    current,
+    prior,
+    deltaPaidCents,
+    deltaPaidAmount: formatSignedCents(deltaPaidCents),
+    deltaPaidPct,
+    deltaOrders,
+    deltaPaidCount,
+    deltaConversionPctPoints,
+    trend,
+  }
+}

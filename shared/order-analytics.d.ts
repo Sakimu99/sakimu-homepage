@@ -34,6 +34,29 @@ export interface FilteredShareSummary {
   csvTruncated: boolean
 }
 
+export interface PeriodBucketStats {
+  totalCount: number
+  paidCount: number
+  paidCents: number
+  paidAmount: string
+  conversionPct: number
+}
+
+export type PeriodComparisonTrend = 'up' | 'down' | 'flat' | 'new'
+
+export interface PeriodComparisonSummary {
+  windowDays: 7 | 30
+  current: PeriodBucketStats
+  prior: PeriodBucketStats
+  deltaPaidCents: number
+  deltaPaidAmount: string
+  deltaPaidPct: number | null
+  deltaOrders: number
+  deltaPaidCount: number
+  deltaConversionPctPoints: number
+  trend: PeriodComparisonTrend
+}
+
 export declare function sanitizeCsvCell(raw: unknown): string
 export declare function escapeCsvField(raw: unknown): string
 export declare function buildOrdersCsv(orders?: readonly unknown[], statusLabels?: Record<string, string>): string
@@ -42,3 +65,8 @@ export declare function computeFilteredShareSummary(
   filteredOrders?: readonly unknown[],
   allOrders?: readonly unknown[],
 ): FilteredShareSummary
+export declare function computePeriodComparison(
+  orders?: readonly unknown[],
+  windowDays?: 7 | 30 | number,
+  nowMs?: number,
+): PeriodComparisonSummary

@@ -346,6 +346,58 @@ export function buildMilestoneSchedule(minCents = 0, maxCents = 0, minDays = 0, 
   }
 }
 
+function escapeServiceMdCell(raw) {
+  const str = String(raw ?? '')
+  let clean = ''
+  for (let i = 0; i < str.length; i += 1) {
+    const code = str.charCodeAt(i)
+    if (code === 10 || code === 13) clean += ' '
+    else if ((code >= 0 && code <= 31) || code === 127) clean += ''
+    else clean += str[i]
+  }
+  return clean
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replaceAll('\\', '\\\\')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('|', '\\|')
+    .replaceAll('`', '\\`')
+}
+
+/**
+ * 将服务方案与交付物对比矩阵格式化为安全的 Markdown 清单（转义管道符与 HTML 标签，零外部依赖）。
+ */
+export function formatServiceComparisonMarkdown(packages = []) {
+  const list = Array.isArray(packages) ? packages.filter((item) => item && typeof item === 'object') : []
+  const lines = [
+    '# 咲梦信息科技工作室 · 服务方案与交付物对比清单',
+    '',
+    '> 来源：https://sakimu.cn/services （本地离线生成，最终报价以一对一需求确认单为准）',
+    '',
+  ]
+
+  if (list.length === 0) {
+    lines.push('暂无可导出的服务方案。')
+    return lines.join('\n')
+  }
+
+  lines.push('| 推荐方案 | 适用场景 | 核心交付物 | 典型周期 | 保障与移交 | 参考区间 |')
+  lines.push('| --- | --- | --- | --- | --- | --- |')
+  for (const pkg of list) {
+    const namePart = escapeServiceMdCell(pkg.name) || '未命名方案'
+    const badgePart = escapeServiceMdCell(pkg.badge)
+    const nameCell = badgePart ? `${namePart}（${badgePart}）` : namePart
+    lines.push(
+      `| ${nameCell} | ${escapeServiceMdCell(pkg.audience) || '—'} | ${escapeServiceMdCell(pkg.deliverables) || '—'} | ${escapeServiceMdCell(pkg.cycle) || '—'} | ${escapeServiceMdCell(pkg.support) || '—'} | ${escapeServiceMdCell(pkg.priceRange) || '—'} |`,
+    )
+  }
+  lines.push('')
+  lines.push('- 咨询邮箱：Sakimu99@qq.com（通常 24 小时内回复）')
+  lines.push('- 在线定金锁档期：https://sakimu.cn/#deposit（开工前随时可退，尾款全额抵扣）')
+  return lines.join('\n')
+}
+
 /**
  * 根据项目类型、附加能力模块与紧急度计算参考工期与参考报价区间，
  * 并生成严格不超过 200 字符的咨询摘要以便一键带入定金表单。

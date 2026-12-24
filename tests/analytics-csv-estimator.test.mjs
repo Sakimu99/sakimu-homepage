@@ -9,6 +9,7 @@ import {
   buildMilestoneSchedule,
   calculateProjectEstimate,
   formatBudgetRange,
+  formatServiceComparisonMarkdown,
   parseEstimatorDeepLink,
 } from '../shared/estimator.js'
 import {
@@ -41,6 +42,7 @@ import {
   MAX_CSV_EXPORT_ROWS,
   buildOrdersCsv,
   computeFilteredShareSummary,
+  computePeriodComparison,
   computeProjectTypeBreakdown,
   enrichAdminStats,
   escapeCsvField,
@@ -796,5 +798,84 @@ describe('case-study & admin order filter helpers', () => {
     assert.ok(doc.markdown.includes('&lt;script&gt;alert(1)&lt;/script&gt; \\| 知识库检索'))
     assert.ok(!doc.markdown.includes('<script>'))
     assert.ok(doc.markdown.includes('\\`https://sakimu.cn\\`'))
+  })
+
+  it('computes integer-cent 7d/30d period comparisons with safe zero-prior null pct and invalid-date filtering', () => {
+    const nowMs = Date.parse('2026-12-25T12:00:00.000Z')
+    const orders = [
+      // Current 7d: 2 orders, 1 paid (0.10) + 1 partially refunded (0.20) => 30 cents, 2/3 paid = 66.7%
+      { status: 'PAID', amount: '0.10', created_at: '2026-12-24T12:00:00.000Z' },
+      { status: 'PARTIALLY_REFUNDED', amount: '0.20', created_at: '2026-12-20T12:00:00.000Z' },
+      { status: 'PENDING', amount: '5.00', created_at: '2026-12-22T12:00:00.000Z' },
+      // Prior 7d ([12-11, 12-18)): 2 orders, 1 paid (0.20) => 20 cents, 50.0%
+      { status: 'PAID', amount: '0.20', created_at: '2026-12-15T12:00:00.000Z' },
+      { status: 'CLOSED', amount: '5.00', created_at: '2026-12-12T12:00:00.000Z' },
+      // Older than 14d (inside 30d current window, outside 7d comparison): 1 paid (1.00)
+      { status: 'PAID', amount: '1.00', created_at: '2026-12-01T12:00:00.000Z' },
+      // Invalid & future dates must be ignored safely
+      { status: 'PAID', amount: '99.00', created_at: 'bad-date' },
+      { status: 'PAID', amount: '99.00', created_at: '2026-12-30T00:00:00.000Z' },
+    ]
+
+    const cmp7 = computePeriodComparison(orders, 7, nowMs)
+    assert.equal(cmp7.windowDays, 7)
+    assert.equal(cmp7.current.totalCount, 3)
+    assert.equal(cmp7.current.paidCount, 2)
+    assert.equal(cmp7.current.paidCents, 30)
+    assert.equal(cmp7.current.paidAmount, '0.30')
+    assert.equal(cmp7.current.conversionPct, 66.7)
+    assert.equal(cmp7.prior.totalCount, 2)
+    assert.equal(cmp7.prior.paidCount, 1)
+    assert.equal(cmp7.prior.paidCents, 20)
+    assert.equal(cmp7.deltaPaidCents, 10)
+    assert.equal(cmp7.deltaPaidAmount, '+0.10')
+    assert.equal(cmp7.deltaPaidPct, 50)
+    assert.equal(cmp7.deltaConversionPctPoints, 16.7)
+    assert.equal(cmp7.trend, 'up')
+
+    // 30d window: prior 30d has 0 orders -> deltaPaidPct must be null (never NaN/Infinity), trend = 'new'
+    const cmp30 = computePeriodComparison(orders, 30, nowMs)
+    assert.equal(cmp30.windowDays, 30)
+    assert.equal(cmp30.current.paidCents, 150)
+    assert.equal(cmp30.prior.paidCents, 0)
+    assert.equal(cmp30.deltaPaidPct, null)
+    assert.equal(cmp30.trend, 'new')
+
+    // Downward trend & empty fallback
+    const down = computePeriodComparison(
+      [{ status: 'PAID', amount: '5.00', created_at: '2026-12-14T12:00:00.000Z' }],
+      7,
+      nowMs,
+    )
+    assert.equal(down.deltaPaidCents, -500)
+    assert.equal(down.deltaPaidAmount, '-5.00')
+    assert.equal(down.deltaPaidPct, -100)
+    assert.equal(down.trend, 'down')
+
+    const empty = computePeriodComparison(null, 99, nowMs)
+    assert.equal(empty.windowDays, 7)
+    assert.equal(empty.deltaPaidPct, null)
+    assert.equal(empty.trend, 'flat')
+  })
+
+  it('formats service package comparison matrix as pipe/HTML-escaped Markdown with safe empty fallback', () => {
+    const md = formatServiceComparisonMarkdown([
+      {
+        name: 'AI 方案 | Pro',
+        badge: '<script>x</script>',
+        audience: '企业\n团队\x00',
+        deliverables: 'RAG `code` | 源码',
+        cycle: '10 ~ 20 工作日',
+        support: '30 天质保',
+        priceRange: '¥1万 ~ ¥2万',
+      },
+    ])
+    assert.ok(md.startsWith('# 咲梦信息科技工作室 · 服务方案与交付物对比清单'))
+    assert.ok(md.includes('AI 方案 \\| Pro（&lt;script&gt;x&lt;/script&gt;）'))
+    assert.ok(md.includes('RAG \\`code\\` \\| 源码'))
+    assert.ok(!md.includes('<script>'))
+
+    const emptyMd = formatServiceComparisonMarkdown([])
+    assert.ok(emptyMd.includes('暂无可导出的服务方案'))
   })
 })

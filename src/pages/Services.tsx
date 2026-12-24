@@ -1,16 +1,72 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router'
-import { ArrowRight, BadgeCheck, Calculator, Check, Clock3, FileCode2, Flower2, Layers, Mail, MapPin, Receipt } from 'lucide-react'
+import { ArrowRight, BadgeCheck, Calculator, Check, Clock3, Copy, FileCode2, Flower2, Layers, Mail, MapPin, Receipt } from 'lucide-react'
 import PageShell from '@/components/PageShell'
 import { usePageMeta } from '@/hooks/usePageMeta'
 import { ADDONS, PRICING_NOTES, SERVICE_COMPARISON_PACKAGES, SERVICES } from '@/data/services'
 import { COMPANY } from '@/data/legal'
-import { buildEstimatorDeepLink } from '../../shared/estimator.js'
+import { buildEstimatorDeepLink, formatServiceComparisonMarkdown } from '../../shared/estimator.js'
 
 const SCOPE = ['网站建设', '小程序开发', 'Web 应用 / 管理系统', 'AI 应用', '移动应用', 'UI 设计']
 
+async function copyTextSafe(text: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      await navigator.clipboard.writeText(text)
+      return true
+    }
+  } catch {
+    /* 降级到 textarea 复制 */
+  }
+  try {
+    const el = document.createElement('textarea')
+    el.value = text
+    el.setAttribute('readonly', '')
+    el.style.position = 'fixed'
+    el.style.opacity = '0'
+    document.body.appendChild(el)
+    el.select()
+    const ok = document.execCommand('copy')
+    el.remove()
+    return ok
+  } catch {
+    return false
+  }
+}
+
 export default function Services() {
   const [highlightedPkgId, setHighlightedPkgId] = useState<string>(SERVICE_COMPARISON_PACKAGES[2].id)
+  const [matrixCopyStatus, setMatrixCopyStatus] = useState('')
+  const [matrixCopied, setMatrixCopied] = useState(false)
+  const copyTimerRef = useRef<number | undefined>(undefined)
+  const mountedRef = useRef(true)
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      if (copyTimerRef.current !== undefined) window.clearTimeout(copyTimerRef.current)
+    }
+  }, [])
+
+  async function handleCopyMatrix() {
+    const md = formatServiceComparisonMarkdown(SERVICE_COMPARISON_PACKAGES)
+    const ok = await copyTextSafe(md)
+    if (!mountedRef.current) return
+    setMatrixCopied(ok)
+    setMatrixCopyStatus(
+      ok
+        ? '已复制 4 档服务方案对比清单（Markdown），可直接粘贴到文档或群聊'
+        : '无法自动复制对比清单，请检查浏览器剪贴板权限',
+    )
+    if (copyTimerRef.current !== undefined) window.clearTimeout(copyTimerRef.current)
+    copyTimerRef.current = window.setTimeout(() => {
+      if (!mountedRef.current) return
+      setMatrixCopied(false)
+      setMatrixCopyStatus('')
+      copyTimerRef.current = undefined
+    }, 2400)
+  }
 
   usePageMeta({
     title: '服务与报价 · 咲梦信息科技工作室',
@@ -162,7 +218,7 @@ export default function Services() {
               </p>
             </div>
 
-            <div className="flex flex-wrap gap-2" role="group" aria-label="高亮对比方案">
+            <div className="flex flex-wrap items-center gap-2" role="group" aria-label="高亮对比方案">
               {SERVICE_COMPARISON_PACKAGES.map((pkg) => {
                 const active = pkg.id === highlightedPkgId
                 return (
@@ -182,8 +238,32 @@ export default function Services() {
                   </button>
                 )
               })}
+              <button
+                type="button"
+                data-services-copy-matrix
+                onClick={() => void handleCopyMatrix()}
+                className="inline-flex items-center gap-1.5 rounded-full border border-purple-200 bg-purple-50/70 px-3.5 py-1.5 text-xs font-bold text-[#6f48a3] transition-colors hover:border-[#8b5fbf] hover:bg-purple-50"
+              >
+                {matrixCopied ? (
+                  <Check className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
+                ) : (
+                  <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                )}
+                <span>{matrixCopied ? '已复制清单' : '复制方案对比清单'}</span>
+              </button>
             </div>
           </div>
+
+          {matrixCopyStatus && (
+            <div
+              role="status"
+              aria-live="polite"
+              data-services-copy-status
+              className="mt-3 rounded-2xl bg-emerald-50 px-4 py-2 text-xs font-medium text-emerald-700"
+            >
+              {matrixCopyStatus}
+            </div>
+          )}
 
           <div className="mt-6 overflow-x-auto rounded-[1.75rem] border border-pink-100 bg-white shadow-sm">
             <table className="w-full min-w-[760px] text-left text-xs sm:text-sm">

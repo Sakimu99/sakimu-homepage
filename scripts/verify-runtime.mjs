@@ -270,6 +270,11 @@ async function runWithNodePlaywright(chromium, origin) {
           if (pressed !== 'true' || rowHighlighted !== 'true') {
             failures.push(`${vpName} /services comparison highlight toggle failed (pressed=${pressed}, row=${rowHighlighted})`)
           }
+          await page.click('[data-services-copy-matrix]')
+          const matrixCopyStatus = (await page.locator('[data-services-copy-status]').textContent()) || ''
+          if (!matrixCopyStatus.includes('已复制 4 档服务方案对比清单')) {
+            failures.push(`${vpName} /services matrix copy failed (status=${matrixCopyStatus})`)
+          }
         }
         if (spec.path === '/cases') {
           await page.click('[data-case-kind="AI 应用"]')
@@ -553,13 +558,24 @@ async function runWithNodePlaywright(chromium, origin) {
     await e2ePage.click('[data-admin-copy-reconciliation]')
     await e2ePage.locator('[data-admin-copy-reconciliation]', { hasText: '已复制汇总' }).waitFor({ timeout: 5000 })
     await e2ePage.locator('[role="status"]', { hasText: '已复制财务对账汇总' }).waitFor({ timeout: 5000 })
+    await e2ePage.click('[data-compare-days="30"]')
+    const cmp30Pressed = await e2ePage.locator('[data-compare-days="30"]').getAttribute('aria-pressed')
+    const cmp30Text = (await e2ePage.locator('[data-admin-period-compare]').textContent()) || ''
+    await e2ePage.click('[data-compare-days="7"]')
     e2ePage.off('request', onFollowUpReq)
-    if (agingPressedOn !== 'true' || !agingEmptyVisible || agingPressedOff !== 'false' || followUpApiHits !== 0) {
+    if (
+      agingPressedOn !== 'true' ||
+      !agingEmptyVisible ||
+      agingPressedOff !== 'false' ||
+      cmp30Pressed !== 'true' ||
+      !cmp30Text.includes('近 30 天 vs 前 30 天') ||
+      followUpApiHits !== 0
+    ) {
       failures.push(
-        `e2e: admin aging filter / follow-up / reconciliation copy failed (on=${agingPressedOn}, empty=${agingEmptyVisible}, off=${agingPressedOff}, apiHits=${followUpApiHits})`,
+        `e2e: admin aging / follow-up / reconciliation / period-compare failed (on=${agingPressedOn}, empty=${agingEmptyVisible}, off=${agingPressedOff}, cmp30=${cmp30Pressed}, apiHits=${followUpApiHits})`,
       )
     } else {
-      console.log('  ✓ e2e     admin >24h aging + follow-up copy + reconciliation copy (0 API reqs)')
+      console.log('  ✓ e2e     admin >24h aging + follow-up + reconciliation + 7d/30d period compare (0 API reqs)')
     }
     await e2ePage.selectOption('[data-admin-sort]', 'amount_desc')
     await e2ePage.selectOption('[data-admin-sort]', 'status')
@@ -750,6 +766,10 @@ with sync_playwright() as p:
                 page.click('[data-compare-pkg="admin-ops"]')
                 if page.locator('[data-compare-pkg="admin-ops"]').get_attribute("aria-pressed") != "true" or page.locator('[data-compare-row="admin-ops"]').get_attribute("data-highlighted") != "true":
                     failures.append(f"{vp_name} /services comparison highlight toggle failed")
+                page.click("[data-services-copy-matrix]")
+                mat_st = page.locator("[data-services-copy-status]").text_content() or ""
+                if "已复制 4 档服务方案对比清单" not in mat_st:
+                    failures.append(f"{vp_name} /services matrix copy failed (status={mat_st})")
             if route == "/cases":
                 page.click('[data-case-kind="AI 应用"]')
                 if page.locator("[data-case-card]").count() != 1:
@@ -963,11 +983,15 @@ with sync_playwright() as p:
     e2e_page.click('[data-admin-copy-reconciliation]')
     e2e_page.locator('[data-admin-copy-reconciliation]', has_text="已复制汇总").wait_for(timeout=5000)
     e2e_page.locator('[role="status"]', has_text="已复制财务对账汇总").wait_for(timeout=5000)
+    e2e_page.click('[data-compare-days="30"]')
+    cmp30_on = e2e_page.locator('[data-compare-days="30"]').get_attribute("aria-pressed")
+    cmp30_txt = e2e_page.locator('[data-admin-period-compare]').text_content() or ""
+    e2e_page.click('[data-compare-days="7"]')
     e2e_page.remove_listener("request", on_fu_req)
-    if aging_on != "true" or not aging_empty or aging_off != "false" or fu_api_hits:
-        failures.append(f"e2e: admin aging filter / follow-up / reconciliation copy failed (on={aging_on}, empty={aging_empty}, off={aging_off}, apiHits={len(fu_api_hits)})")
+    if aging_on != "true" or not aging_empty or aging_off != "false" or cmp30_on != "true" or "近 30 天 vs 前 30 天" not in cmp30_txt or fu_api_hits:
+        failures.append(f"e2e: admin aging / follow-up / reconciliation / period-compare failed (on={aging_on}, empty={aging_empty}, off={aging_off}, cmp30={cmp30_on}, apiHits={len(fu_api_hits)})")
     else:
-        print("  ✓ e2e     admin >24h aging + follow-up copy + reconciliation copy (0 API reqs)")
+        print("  ✓ e2e     admin >24h aging + follow-up + reconciliation + 7d/30d period compare (0 API reqs)")
     e2e_page.select_option('[data-admin-sort]', "amount_desc")
     e2e_page.select_option('[data-admin-sort]', "status")
     e2e_page.select_option('[data-admin-sort]', "newest")

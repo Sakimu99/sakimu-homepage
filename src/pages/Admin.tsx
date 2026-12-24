@@ -50,6 +50,7 @@ import {
 } from '../../shared/filters.js'
 import {
   computeFilteredShareSummary,
+  computePeriodComparison,
   computeProjectTypeBreakdown,
 } from '../../shared/order-analytics.js'
 import {
@@ -171,6 +172,7 @@ export default function Admin() {
   const [stats, setStats] = useState<AdminStats | null>(null)
   const [status, setStatus] = useState('')
   const [dateWindow, setDateWindow] = useState<AdminDateWindow>('all')
+  const [compareDays, setCompareDays] = useState<7 | 30>(7)
   const [agingOnly, setAgingOnly] = useState(false)
   const [nowMs, setNowMs] = useState(() => Date.now())
   const [sortKey, setSortKey] = useState<AdminOrderSortKey>('newest')
@@ -299,6 +301,7 @@ export default function Admin() {
     setStats(null)
     setSearchQuery('')
     setDateWindow('all')
+    setCompareDays(7)
     setAgingOnly(false)
     setSortKey('newest')
     setCopiedOrderNo('')
@@ -440,6 +443,10 @@ export default function Admin() {
   const filteredShare = useMemo(
     () => computeFilteredShareSummary(filteredOrders, orders),
     [filteredOrders, orders],
+  )
+  const periodCompare = useMemo(
+    () => computePeriodComparison(orders, compareDays, nowMs),
+    [orders, compareDays, nowMs],
   )
   const typeBreakdown = useMemo(() => computeProjectTypeBreakdown(filteredOrders), [filteredOrders])
   const detailLifecycle = useMemo(
@@ -780,6 +787,109 @@ export default function Admin() {
                   </button>
                 </div>
               </div>
+            )}
+
+            {orders.length > 0 && (
+              <section
+                aria-label="周期环比对照"
+                data-admin-period-compare
+                className="mt-4 rounded-3xl border border-pink-100 bg-white p-4 shadow-sm sm:p-5"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h2 className="text-xs font-black tracking-wide text-[#2e3060]">
+                      周期环比对照（近 {periodCompare.windowDays} 天 vs 前 {periodCompare.windowDays} 天）
+                    </h2>
+                    <span
+                      data-compare-trend={periodCompare.trend}
+                      className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
+                        periodCompare.trend === 'up' || periodCompare.trend === 'new'
+                          ? 'bg-emerald-50 text-emerald-700'
+                          : periodCompare.trend === 'down'
+                            ? 'bg-rose-50 text-rose-700'
+                            : 'bg-[#f7f4fb] text-[#6b6e9e]'
+                      }`}
+                    >
+                      {periodCompare.trend === 'new'
+                        ? '新增营收'
+                        : periodCompare.trend === 'up'
+                          ? '环比上升'
+                          : periodCompare.trend === 'down'
+                            ? '环比回落'
+                            : '环比持平'}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1.5" role="group" aria-label="选择环比周期天数">
+                    {([7, 30] as const).map((days) => {
+                      const active = compareDays === days
+                      return (
+                        <button
+                          key={days}
+                          type="button"
+                          data-compare-days={days}
+                          aria-pressed={active}
+                          onClick={() => setCompareDays(days)}
+                          className={`rounded-full border px-3 py-1 text-[11px] font-semibold transition-colors ${
+                            active
+                              ? 'border-[#e2548f] bg-[#fff0f6] text-[#e2548f]'
+                              : 'border-pink-100 bg-[#fffafc] text-[#6b6e9e] hover:border-[#f27dab]'
+                          }`}
+                        >
+                          {days}天环比
+                        </button>
+                      )
+                    })}
+                  </div>
+                </div>
+                <div className="mt-3 grid gap-2.5 sm:grid-cols-3">
+                  <div className="min-w-0 rounded-2xl border border-pink-50 bg-[#fffafc] p-3">
+                    <div className="text-[11px] text-[#8b8fd0]">已支付实收环比 (CNY)</div>
+                    <div className="mt-1 flex flex-wrap items-baseline gap-2">
+                      <span className="font-mono text-base font-black text-[#e2548f]">
+                        ¥{periodCompare.current.paidAmount}
+                      </span>
+                      <span className="font-mono text-[11px] font-semibold text-[#4b4e9b]">
+                        {periodCompare.deltaPaidAmount}
+                        {periodCompare.deltaPaidPct !== null
+                          ? ` (${periodCompare.deltaPaidPct > 0 ? '+' : ''}${periodCompare.deltaPaidPct.toFixed(1)}%)`
+                          : ' (上期 ¥0.00)'}
+                      </span>
+                    </div>
+                    <div className="mt-0.5 text-[11px] text-[#8b8fd0]">
+                      上期：¥{periodCompare.prior.paidAmount}（{periodCompare.prior.paidCount} 笔）
+                    </div>
+                  </div>
+                  <div className="min-w-0 rounded-2xl border border-pink-50 bg-[#fffafc] p-3">
+                    <div className="text-[11px] text-[#8b8fd0]">订单笔数环比</div>
+                    <div className="mt-1 flex flex-wrap items-baseline gap-2">
+                      <span className="font-mono text-base font-black text-[#2e3060]">
+                        {periodCompare.current.totalCount} 单
+                      </span>
+                      <span className="font-mono text-[11px] font-semibold text-[#4b4e9b]">
+                        {periodCompare.deltaOrders > 0 ? `+${periodCompare.deltaOrders}` : periodCompare.deltaOrders} 单
+                      </span>
+                    </div>
+                    <div className="mt-0.5 text-[11px] text-[#8b8fd0]">
+                      上期：{periodCompare.prior.totalCount} 单 · 本期已付 {periodCompare.current.paidCount} 笔
+                    </div>
+                  </div>
+                  <div className="min-w-0 rounded-2xl border border-pink-50 bg-[#fffafc] p-3">
+                    <div className="text-[11px] text-[#8b8fd0]">支付转化率环比</div>
+                    <div className="mt-1 flex flex-wrap items-baseline gap-2">
+                      <span className="font-mono text-base font-black text-[#2e3060]">
+                        {periodCompare.current.conversionPct.toFixed(1)}%
+                      </span>
+                      <span className="font-mono text-[11px] font-semibold text-[#4b4e9b]">
+                        {periodCompare.deltaConversionPctPoints > 0 ? '+' : ''}
+                        {periodCompare.deltaConversionPctPoints.toFixed(1)} pp
+                      </span>
+                    </div>
+                    <div className="mt-0.5 text-[11px] text-[#8b8fd0]">
+                      上期：{periodCompare.prior.conversionPct.toFixed(1)}%
+                    </div>
+                  </div>
+                </div>
+              </section>
             )}
 
             {typeBreakdown.items.length > 0 && (

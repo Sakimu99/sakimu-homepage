@@ -93,6 +93,16 @@ export interface EstimatorMilestoneSchedule {
 
 export declare const ESTIMATOR_MILESTONE_STAGES: readonly EstimatorMilestoneStageDef[]
 
+export interface ServiceComparisonPackageLike {
+  name?: string
+  badge?: string
+  audience?: string
+  deliverables?: string
+  cycle?: string
+  support?: string
+  priceRange?: string
+}
+
 export declare function formatCnyShort(amount: number): string
 export declare function formatBudgetRange(minBudget: number, maxBudget: number): string
 export declare function buildMilestoneSchedule(
@@ -101,6 +111,9 @@ export declare function buildMilestoneSchedule(
   minDays?: number,
   maxDays?: number,
 ): EstimatorMilestoneSchedule
+export declare function formatServiceComparisonMarkdown(
+  packages?: readonly ServiceComparisonPackageLike[],
+): string
 export declare function calculateProjectEstimate(input?: ProjectEstimateInput): ProjectEstimateResult
 export declare function buildEstimatorDeepLink(input?: EstimatorDeepLinkInput): string
 export declare function parseEstimatorDeepLink(rawSearch?: string | URLSearchParams): ParsedEstimatorDeepLink
