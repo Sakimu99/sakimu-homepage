@@ -87,8 +87,34 @@ export declare function computeFilteredShareSummary(
   filteredOrders?: readonly unknown[],
   allOrders?: readonly unknown[],
 ): FilteredShareSummary
+export interface TierFunnelRow {
+  tier: string
+  totalOrders: number
+  paidCount: number
+  refundedCount: number
+  conversionPct: number
+  grossPaidCents: number
+  refundedCents: number
+  netPaidCents: number
+  grossPaidAmount: string
+  refundedAmount: string
+  netPaidAmount: string
+  medianLatencyMinutes: number | null
+}
+
+export interface ConversionLatencyAndTierFunnel {
+  paidWithLatencyCount: number
+  medianMinutes: number | null
+  p95Minutes: number | null
+  avgMinutes: number | null
+  tiers: TierFunnelRow[]
+}
+
 export declare function computePeriodComparison(
   orders?: readonly unknown[],
   windowDays?: 7 | 30 | number,
   nowMs?: number,
 ): PeriodComparisonSummary
+export declare function computeConversionLatencyAndTierFunnel(
+  orders?: readonly unknown[],
+): ConversionLatencyAndTierFunnel

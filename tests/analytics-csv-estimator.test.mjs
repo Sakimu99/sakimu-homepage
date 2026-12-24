@@ -42,6 +42,7 @@ import {
   MAX_CSV_EXPORT_ROWS,
   buildFilteredOrdersCsv,
   buildOrdersCsv,
+  computeConversionLatencyAndTierFunnel,
   computeFilteredShareSummary,
   computePeriodComparison,
   computeProjectTypeBreakdown,
@@ -961,5 +962,110 @@ describe('case-study & admin order filter helpers', () => {
     assert.equal(metrics.refundRatePct, 66.7)
     assert.equal(metrics.refundAmountRatePct, 58.3)
     assert.deepEqual(computeRefundAndNetMetrics(null), empty)
+  })
+
+  it('computes conversion latency (median/p95/avg) ignoring negative/invalid timestamps and integer-cent tier funnel', () => {
+    const empty = computeConversionLatencyAndTierFunnel([])
+    assert.deepEqual(empty, {
+      paidWithLatencyCount: 0,
+      medianMinutes: null,
+      p95Minutes: null,
+      avgMinutes: null,
+      tiers: [],
+    })
+    assert.deepEqual(computeConversionLatencyAndTierFunnel(null), empty)
+
+    // Single valid paid sample
+    const single = computeConversionLatencyAndTierFunnel([
+      {
+        status: 'PAID',
+        amount: '12.50',
+        created_at: '2026-12-24T10:00:00.000Z',
+        paid_at: '2026-12-24T10:04:30.000Z', // 4.5 min
+        buyer: { type: 'AI 应用' },
+      },
+    ])
+    assert.equal(single.paidWithLatencyCount, 1)
+    assert.equal(single.medianMinutes, 4.5)
+    assert.equal(single.p95Minutes, 4.5)
+    assert.equal(single.avgMinutes, 4.5)
+    assert.equal(single.tiers[0].netPaidAmount, '12.50')
+    assert.equal(single.tiers[0].medianLatencyMinutes, 4.5)
+
+    // Multi-sample with negative delta, missing paid_at, partial/full refunds, and pending orders
+    const funnel = computeConversionLatencyAndTierFunnel([
+      // AI 应用: 2 paid (2m, 10m), 1 partial refund (20.00 - 5.00 = 15.00), 1 pending -> total 3, paid 2, conv 66.7%
+      {
+        status: 'PAID',
+        amount: '10.00',
+        created_at: '2026-12-24T10:00:00.000Z',
+        paid_at: '2026-12-24T10:02:00.000Z', // 2m
+        buyer: { type: 'AI 应用' },
+      },
+      {
+        status: 'PARTIALLY_REFUNDED',
+        amount: '20.00',
+        refunded_amount: '5.00',
+        created_at: '2026-12-24T10:00:00.000Z',
+        paid_at: '2026-12-24T10:10:00.000Z', // 10m
+        buyer: { type: 'AI 应用' },
+      },
+      {
+        status: 'PENDING',
+        amount: '5.00',
+        created_at: '2026-12-24T10:00:00.000Z',
+        buyer: { type: 'AI 应用' },
+      },
+      // 管理系统: 1 paid (30m), 1 paid with negative clock skew (ignored for latency), 1 full refund (no paid_at)
+      {
+        status: 'PAID',
+        amount: '50.00',
+        created_at: '2026-12-24T10:00:00.000Z',
+        paid_at: '2026-12-24T10:30:00.000Z', // 30m
+        buyer: { type: '管理系统' },
+      },
+      {
+        status: 'PAID',
+        amount: '10.00',
+        created_at: '2026-12-24T10:20:00.000Z',
+        paid_at: '2026-12-24T10:15:00.000Z', // negative delta -> must be ignored!
+        buyer: { type: '管理系统' },
+      },
+      {
+        status: 'REFUNDED',
+        amount: '15.00',
+        refunded_amount: '15.00',
+        created_at: '2026-12-24T10:00:00.000Z',
+        paid_at: null,
+        buyer: { type: '管理系统' },
+      },
+    ])
+
+    // Valid latencies: [2, 10, 30] -> count=3, median=10, p95=30, avg=14.0
+    assert.equal(funnel.paidWithLatencyCount, 3)
+    assert.equal(funnel.medianMinutes, 10)
+    assert.equal(funnel.p95Minutes, 30)
+    assert.equal(funnel.avgMinutes, 14)
+
+    // Sorted by netPaidCents DESC: 管理系统 (60.00) > AI 应用 (25.00)
+    assert.deepEqual(
+      funnel.tiers.map((t) => t.tier),
+      ['管理系统', 'AI 应用'],
+    )
+    assert.equal(funnel.tiers[0].totalOrders, 3)
+    assert.equal(funnel.tiers[0].paidCount, 3)
+    assert.equal(funnel.tiers[0].refundedCount, 1)
+    assert.equal(funnel.tiers[0].conversionPct, 100)
+    assert.equal(funnel.tiers[0].netPaidCents, 6000)
+    assert.equal(funnel.tiers[0].netPaidAmount, '60.00')
+    assert.equal(funnel.tiers[0].medianLatencyMinutes, 30)
+
+    assert.equal(funnel.tiers[1].totalOrders, 3)
+    assert.equal(funnel.tiers[1].paidCount, 2)
+    assert.equal(funnel.tiers[1].refundedCount, 1)
+    assert.equal(funnel.tiers[1].conversionPct, 66.7)
+    assert.equal(funnel.tiers[1].netPaidCents, 2500)
+    assert.equal(funnel.tiers[1].netPaidAmount, '25.00')
+    assert.equal(funnel.tiers[1].medianLatencyMinutes, 6)
   })
 })

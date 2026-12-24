@@ -262,14 +262,33 @@ async function runWithNodePlaywright(chromium, origin) {
           const briefStatus = (await page.locator('[data-brief-status]').textContent()) || ''
           await page.click('[data-brief-download]')
           const briefDlStatus = (await page.locator('[data-brief-status]').textContent()) || ''
+          const slaChecklistText = (await page.locator('[data-brief-sla-checklist]').textContent()) || ''
+          const printBtnCount = await page.locator('[data-brief-print]').count()
+          await page.emulateMedia({ media: 'print' })
+          const contactPrintOk = await page.evaluate(() => {
+            const hdr = document.querySelector('header')
+            const ftr = document.querySelector('footer')
+            const btn = document.querySelector('[data-brief-print]')
+            const sla = document.querySelector('[data-brief-sla-checklist]')
+            return (
+              (!hdr || getComputedStyle(hdr).display === 'none') &&
+              (!ftr || getComputedStyle(ftr).display === 'none') &&
+              Boolean(btn && getComputedStyle(btn.parentElement || btn).display === 'none') &&
+              Boolean(sla && getComputedStyle(sla).display !== 'none')
+            )
+          })
+          await page.emulateMedia({ media: 'screen' })
           if (
             !previewText.includes('项目类型：管理系统') ||
             !previewText.includes('内部审批与监控告警中台') ||
             !estHref.includes('est_type=admin-ops') ||
             !briefStatus.includes('已复制') ||
-            !briefDlStatus.includes('sakimu-project-brief.md')
+            !briefDlStatus.includes('sakimu-project-brief.md') ||
+            !slaChecklistText.includes('交付确认清单') ||
+            printBtnCount !== 1 ||
+            !contactPrintOk
           ) {
-            failures.push(`${vpName} /contact brief builder failed (href=${estHref}, status=${briefStatus}, dl=${briefDlStatus})`)
+            failures.push(`${vpName} /contact brief builder or print SLA failed (href=${estHref}, status=${briefStatus}, dl=${briefDlStatus}, printOk=${contactPrintOk})`)
           }
         }
         if (spec.path === '/services') {
@@ -533,6 +552,11 @@ async function runWithNodePlaywright(chromium, origin) {
     if (!netMetricsText.includes('净实收') || !netMetricsText.includes('平均客单价 AOV') || !netMetricsText.includes('退款率')) {
       failures.push(`e2e: admin net/AOV/refund metrics missing: ${netMetricsText}`)
     }
+    const latencyFunnelText = (await e2ePage.locator('[data-admin-latency-funnel]').textContent()) || ''
+    const tierRowCount = await e2ePage.locator('[data-funnel-tier="管理系统"]').count()
+    if (!latencyFunnelText.includes('中位支付耗时') || !latencyFunnelText.includes('P95 支付耗时') || tierRowCount !== 1) {
+      failures.push(`e2e: admin latency/tier funnel missing (tierRow=${tierRowCount}): ${latencyFunnelText}`)
+    }
     const breakdownText = (await e2ePage.locator('[data-admin-type-breakdown]').textContent()) || ''
     if (!breakdownText.includes('管理系统') || !breakdownText.includes('订单 1')) {
       failures.push(`e2e: admin project-type breakdown card missing or stale: ${breakdownText}`)
@@ -785,8 +809,19 @@ with sync_playwright() as p:
                 brief_st = page.locator("[data-brief-status]").text_content() or ""
                 page.click("[data-brief-download]")
                 brief_dl = page.locator("[data-brief-status]").text_content() or ""
-                if "项目类型：管理系统" not in prev_txt or "内部审批与监控告警中台" not in prev_txt or "est_type=admin-ops" not in est_href or "已复制" not in brief_st or "sakimu-project-brief.md" not in brief_dl:
-                    failures.append(f"{vp_name} /contact brief builder failed (href={est_href}, status={brief_st}, dl={brief_dl})")
+                sla_txt = page.locator("[data-brief-sla-checklist]").text_content() or ""
+                pbtn_cnt = page.locator("[data-brief-print]").count()
+                page.emulate_media(media="print")
+                c_print_ok = page.evaluate("""() => {
+                  const hdr = document.querySelector('header');
+                  const ftr = document.querySelector('footer');
+                  const btn = document.querySelector('[data-brief-print]');
+                  const sla = document.querySelector('[data-brief-sla-checklist]');
+                  return (!hdr || getComputedStyle(hdr).display === 'none') && (!ftr || getComputedStyle(ftr).display === 'none') && Boolean(btn && getComputedStyle(btn.parentElement || btn).display === 'none') && Boolean(sla && getComputedStyle(sla).display !== 'none');
+                }""")
+                page.emulate_media(media="screen")
+                if "项目类型：管理系统" not in prev_txt or "内部审批与监控告警中台" not in prev_txt or "est_type=admin-ops" not in est_href or "已复制" not in brief_st or "sakimu-project-brief.md" not in brief_dl or "交付确认清单" not in sla_txt or pbtn_cnt != 1 or not c_print_ok:
+                    failures.append(f"{vp_name} /contact brief builder or print SLA failed (href={est_href}, status={brief_st}, dl={brief_dl}, printOk={c_print_ok})")
             if route == "/services":
                 if page.locator("[data-compare-row]").count() != 4:
                     failures.append(f"{vp_name} /services comparison matrix did not render 4 rows")
@@ -981,6 +1016,10 @@ with sync_playwright() as p:
     net_txt = e2e_page.locator('[data-admin-net-metrics]').text_content() or ""
     if "净实收" not in net_txt or "平均客单价 AOV" not in net_txt or "退款率" not in net_txt:
         failures.append(f"e2e: admin net/AOV/refund metrics missing: {net_txt}")
+    lf_txt = e2e_page.locator('[data-admin-latency-funnel]').text_content() or ""
+    tier_cnt = e2e_page.locator('[data-funnel-tier="管理系统"]').count()
+    if "中位支付耗时" not in lf_txt or "P95 支付耗时" not in lf_txt or tier_cnt != 1:
+        failures.append(f"e2e: admin latency/tier funnel missing (tierRow={tier_cnt}): {lf_txt}")
     brk_txt = e2e_page.locator('[data-admin-type-breakdown]').text_content() or ""
     if "管理系统" not in brk_txt or "订单 1" not in brk_txt:
         failures.append(f"e2e: admin project-type breakdown card missing or stale: {brk_txt}")

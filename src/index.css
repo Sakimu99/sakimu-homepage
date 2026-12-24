@@ -162,10 +162,17 @@
     background: #fff !important;
     color: #000 !important;
   }
+  header,
+  footer,
+  nav,
   .skip-link,
   .animate-blob,
   .petal,
   .no-print {
     display: none !important;
+  }
+  .reveal {
+    opacity: 1 !important;
+    transform: none !important;
   }
 }

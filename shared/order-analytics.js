@@ -407,3 +407,113 @@ export function computePeriodComparison(orders = [], windowDays = 7, nowMs = Dat
     trend,
   }
 }
+
+function computeSortedMedian(sortedValues) {
+  if (sortedValues.length === 0) return null
+  const mid = Math.floor(sortedValues.length / 2)
+  const raw =
+    sortedValues.length % 2 === 1
+      ? sortedValues[mid]
+      : (sortedValues[mid - 1] + sortedValues[mid]) / 2
+  return Number(raw.toFixed(1))
+}
+
+function computeSortedP95(sortedValues) {
+  if (sortedValues.length === 0) return null
+  const idx = Math.min(sortedValues.length - 1, Math.max(0, Math.ceil(sortedValues.length * 0.95) - 1))
+  return Number(sortedValues[idx].toFixed(1))
+}
+
+/**
+ * 支付转化时效分布（创建 -> 支付分钟数：中位数 / P95 / 均值，忽略缺失与负时差）
+ * 与按套餐档位聚合的转化漏斗及整数分净实收。
+ */
+export function computeConversionLatencyAndTierFunnel(orders = []) {
+  const list = Array.isArray(orders) ? orders.filter((o) => o && typeof o === 'object') : []
+  const allLatencies = []
+  const buckets = new Map()
+
+  for (const order of list) {
+    const buyer = order.buyer && typeof order.buyer === 'object' ? order.buyer : {}
+    const rawTier = typeof buyer.type === 'string' ? buyer.type.trim() : ''
+    const tier = rawTier || '未分类'
+
+    let bucket = buckets.get(tier)
+    if (!bucket) {
+      bucket = {
+        tier,
+        totalOrders: 0,
+        paidCount: 0,
+        refundedCount: 0,
+        grossPaidCents: 0,
+        refundedCents: 0,
+        latencies: [],
+      }
+      buckets.set(tier, bucket)
+    }
+
+    bucket.totalOrders += 1
+
+    if (PAID_GROSS_STATUSES.has(order.status)) {
+      const amountCents = toSafeAmountCents(order.amount)
+      const refCents = rawRefundedCentsOf(order, amountCents)
+      bucket.paidCount += 1
+      bucket.grossPaidCents += amountCents
+      bucket.refundedCents += refCents
+      if (refCents > 0 || order.status === 'REFUNDED' || order.status === 'PARTIALLY_REFUNDED') {
+        bucket.refundedCount += 1
+      }
+
+      if (typeof order.created_at === 'string' && typeof order.paid_at === 'string' && order.created_at && order.paid_at) {
+        const createdMs = Date.parse(order.created_at)
+        const paidMs = Date.parse(order.paid_at)
+        if (Number.isFinite(createdMs) && Number.isFinite(paidMs) && paidMs >= createdMs) {
+          const mins = (paidMs - createdMs) / 60000
+          allLatencies.push(mins)
+          bucket.latencies.push(mins)
+        }
+      }
+    }
+  }
+
+  allLatencies.sort((a, b) => a - b)
+  const avgMinutes =
+    allLatencies.length > 0
+      ? Number((allLatencies.reduce((sum, v) => sum + v, 0) / allLatencies.length).toFixed(1))
+      : null
+
+  const tiers = Array.from(buckets.values())
+    .map((b) => {
+      b.latencies.sort((x, y) => x - y)
+      const netPaidCents = Math.max(0, b.grossPaidCents - b.refundedCents)
+      return {
+        tier: b.tier,
+        totalOrders: b.totalOrders,
+        paidCount: b.paidCount,
+        refundedCount: b.refundedCount,
+        conversionPct: b.totalOrders > 0 ? Number(((b.paidCount / b.totalOrders) * 100).toFixed(1)) : 0,
+        grossPaidCents: b.grossPaidCents,
+        refundedCents: b.refundedCents,
+        netPaidCents,
+        grossPaidAmount: (b.grossPaidCents / 100).toFixed(2),
+        refundedAmount: (b.refundedCents / 100).toFixed(2),
+        netPaidAmount: (netPaidCents / 100).toFixed(2),
+        medianLatencyMinutes: computeSortedMedian(b.latencies),
+      }
+    })
+    .sort(
+      (a, b) =>
+        b.netPaidCents - a.netPaidCents ||
+        b.paidCount - a.paidCount ||
+        b.totalOrders - a.totalOrders ||
+        a.tier.localeCompare(b.tier, 'zh-CN'),
+    )
+
+  return {
+    paidWithLatencyCount: allLatencies.length,
+    medianMinutes: computeSortedMedian(allLatencies),
+    p95Minutes: computeSortedP95(allLatencies),
+    avgMinutes,
+    tiers,
+  }
+}

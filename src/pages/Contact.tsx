@@ -11,6 +11,7 @@ import {
   Flower2,
   Mail,
   MessagesSquare,
+  Printer,
   RotateCcw,
   Send,
   Sparkles,
@@ -154,6 +155,17 @@ function BriefBuilderSection({ preset }: { preset: BriefDeepLinkPreset }) {
     }
   }
 
+  function handlePrintBrief() {
+    setBriefStatus('已调起确认单打印视图')
+    if (briefCopyTimerRef.current) window.clearTimeout(briefCopyTimerRef.current)
+    briefCopyTimerRef.current = window.setTimeout(() => {
+      if (mountedRef.current) setBriefStatus('')
+    }, 2400)
+    if (typeof window !== 'undefined' && typeof window.print === 'function') {
+      window.print()
+    }
+  }
+
   function handleResetBrief() {
     setBriefType(BRIEF_PROJECT_TYPES[3].value)
     setBriefScale(BRIEF_SCALES[1])
@@ -185,7 +197,7 @@ function BriefBuilderSection({ preset }: { preset: BriefDeepLinkPreset }) {
             <button
               type="button"
               onClick={handleResetBrief}
-              className="inline-flex items-center gap-1 rounded-full border border-pink-100 px-3.5 py-1.5 text-xs font-semibold text-[#8b8fd0] transition-colors hover:border-[#f27dab] hover:text-[#e2548f]"
+              className="no-print inline-flex items-center gap-1 rounded-full border border-pink-100 px-3.5 py-1.5 text-xs font-semibold text-[#8b8fd0] transition-colors hover:border-[#f27dab] hover:text-[#e2548f]"
             >
               <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
               重置选项
@@ -348,7 +360,19 @@ function BriefBuilderSection({ preset }: { preset: BriefDeepLinkPreset }) {
                 {brief.briefText}
               </pre>
 
-              <div className="mt-4 flex flex-wrap gap-2">
+              <div
+                data-brief-sla-checklist
+                className="mt-3 rounded-2xl border border-pink-100 bg-white p-3.5 text-[11px] leading-relaxed text-[#4b4e9b]"
+              >
+                <div className="font-black text-[#2e3060]">交付确认清单与 SLA 验收标准</div>
+                <ul className="mt-1.5 space-y-1 text-[#6b6e9e]">
+                  <li>· 里程碑节点：20% 方案与原型确认 → 50% 核心开发联调 → 30% 验收上线交付</li>
+                  <li>· 交付物标准：完整源码 100% 归属客户、部署运维手册与环境配置清单</li>
+                  <li>· 质量与安全：响应头/权限校验与核心流程回归通过，交付后享免费质保修复</li>
+                </ul>
+              </div>
+
+              <div className="no-print mt-4 flex flex-wrap gap-2">
                 <button
                   type="button"
                   data-brief-copy
@@ -366,6 +390,15 @@ function BriefBuilderSection({ preset }: { preset: BriefDeepLinkPreset }) {
                 >
                   <Download className="h-3.5 w-3.5" aria-hidden="true" />
                   下载简报 (.md)
+                </button>
+                <button
+                  type="button"
+                  data-brief-print
+                  onClick={handlePrintBrief}
+                  className="inline-flex items-center justify-center gap-1.5 rounded-2xl border border-[#e8dff0] bg-white px-4 py-2.5 text-xs font-bold text-[#2e3060] transition-colors hover:border-[#f27dab] hover:text-[#e2548f]"
+                >
+                  <Printer className="h-3.5 w-3.5" aria-hidden="true" />
+                  打印确认单
                 </button>
                 <Link
                   to={brief.estimatorHref}

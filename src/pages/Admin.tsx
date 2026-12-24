@@ -50,6 +50,7 @@ import {
 } from '../../shared/filters.js'
 import {
   buildFilteredOrdersCsv,
+  computeConversionLatencyAndTierFunnel,
   computeFilteredShareSummary,
   computePeriodComparison,
   computeProjectTypeBreakdown,
@@ -464,6 +465,10 @@ export default function Admin() {
     [orders, compareDays, nowMs],
   )
   const typeBreakdown = useMemo(() => computeProjectTypeBreakdown(filteredOrders), [filteredOrders])
+  const latencyFunnel = useMemo(
+    () => computeConversionLatencyAndTierFunnel(filteredOrders),
+    [filteredOrders],
+  )
   const detailLifecycle = useMemo(
     () => (detailOrder ? buildOrderLifecycleSteps(detailOrder) : []),
     [detailOrder],
@@ -1024,6 +1029,76 @@ export default function Admin() {
                       </div>
                     </div>
                   ))}
+                </div>
+              </section>
+            )}
+
+            {latencyFunnel.tiers.length > 0 && (
+              <section
+                aria-label="支付转化时效与套餐档位漏斗"
+                data-admin-latency-funnel
+                className="mt-4 rounded-3xl border border-pink-100 bg-white p-4 shadow-sm sm:p-5"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="text-xs font-black tracking-wide text-[#2e3060]">
+                    支付转化时效与套餐档位漏斗（当前筛选窗口）
+                  </h2>
+                  <span className="text-[11px] font-semibold text-[#8b8fd0]">
+                    有效支付耗时样本：{latencyFunnel.paidWithLatencyCount} 笔
+                  </span>
+                </div>
+
+                <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                  {[
+                    {
+                      label: '中位支付耗时 (P50)',
+                      value: latencyFunnel.medianMinutes !== null ? `${latencyFunnel.medianMinutes.toFixed(1)} 分钟` : '—',
+                    },
+                    {
+                      label: 'P95 支付耗时',
+                      value: latencyFunnel.p95Minutes !== null ? `${latencyFunnel.p95Minutes.toFixed(1)} 分钟` : '—',
+                    },
+                    {
+                      label: '平均支付耗时',
+                      value: latencyFunnel.avgMinutes !== null ? `${latencyFunnel.avgMinutes.toFixed(1)} 分钟` : '—',
+                    },
+                  ].map((stat) => (
+                    <div key={stat.label} className="min-w-0 rounded-2xl border border-pink-50 bg-[#fffafc] px-3.5 py-2.5">
+                      <div className="text-[11px] text-[#8b8fd0]">{stat.label}</div>
+                      <div className="mt-0.5 font-mono text-base font-black text-[#2e3060]">{stat.value}</div>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="mt-3 overflow-x-auto rounded-2xl border border-pink-50">
+                  <table className="w-full min-w-[540px] text-left text-xs">
+                    <thead className="bg-[#fff7fa] text-[11px] text-[#8b8fd0]">
+                      <tr>
+                        <th className="px-3 py-2 font-semibold">套餐档位</th>
+                        <th className="px-3 py-2 font-semibold">订单数</th>
+                        <th className="px-3 py-2 font-semibold">已支付</th>
+                        <th className="px-3 py-2 font-semibold">退款数</th>
+                        <th className="px-3 py-2 font-semibold">转化率</th>
+                        <th className="px-3 py-2 font-semibold">净实收 (CNY)</th>
+                        <th className="px-3 py-2 font-semibold">中位耗时</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {latencyFunnel.tiers.map((row) => (
+                        <tr key={row.tier} data-funnel-tier={row.tier} className="border-t border-pink-50">
+                          <td className="px-3 py-2 font-bold text-[#2e3060]">{row.tier}</td>
+                          <td className="px-3 py-2 font-mono text-[#4b4e9b]">{row.totalOrders}</td>
+                          <td className="px-3 py-2 font-mono text-[#4b4e9b]">{row.paidCount}</td>
+                          <td className="px-3 py-2 font-mono text-[#6b6e9e]">{row.refundedCount}</td>
+                          <td className="px-3 py-2 font-mono text-[#4b4e9b]">{row.conversionPct.toFixed(1)}%</td>
+                          <td className="px-3 py-2 font-mono font-bold text-[#e2548f]">¥{row.netPaidAmount}</td>
+                          <td className="px-3 py-2 font-mono text-[#6b6e9e]">
+                            {row.medianLatencyMinutes !== null ? `${row.medianLatencyMinutes.toFixed(1)}m` : '—'}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
                 </div>
               </section>
             )}
