@@ -973,3 +973,126 @@ export function computeOrderAgingBucketsAndWeeklyTrend(orders = [], options = {}
     totalWindowNetAmount: (totalWindowNetCents / 100).toFixed(2),
   }
 }
+
+export const PAYMENT_CHANNEL_DEFS = Object.freeze([
+  Object.freeze({ channel: 'page', label: 'PC 网页支付 (page)', shortLabel: 'PC 网页' }),
+  Object.freeze({ channel: 'wap', label: '移动端 H5 支付 (wap)', shortLabel: '移动端 H5' }),
+  Object.freeze({ channel: 'other', label: '其他 / 未标记 (other)', shortLabel: '其他渠道' }),
+])
+
+function normalizePaymentChannel(raw) {
+  if (typeof raw !== 'string') return 'other'
+  const val = raw.trim().toLowerCase()
+  if (val === 'page') return 'page'
+  if (val === 'wap') return 'wap'
+  return 'other'
+}
+
+/**
+ * 按支付渠道/终端（PC `page` / 移动 `wap` / `other`）核算订单转化与精确整数分毛收/退款/净收拆解。
+ * 严格零分母安全且保证分渠道订单数、已付数、退款数、毛收/退款/净收分值之和与总计精确守恒。
+ */
+export function computePaymentChannelSplit(orders = []) {
+  const list = Array.isArray(orders) ? orders.filter((o) => o && typeof o === 'object') : []
+
+  const accMap = new Map(
+    PAYMENT_CHANNEL_DEFS.map((def) => [
+      def.channel,
+      {
+        channel: def.channel,
+        label: def.label,
+        shortLabel: def.shortLabel,
+        totalOrders: 0,
+        paidCount: 0,
+        refundedCount: 0,
+        grossPaidCents: 0,
+        refundedCents: 0,
+      },
+    ]),
+  )
+
+  let totalOrders = 0
+  let totalPaidCount = 0
+  let totalRefundedCount = 0
+  let totalGrossPaidCents = 0
+  let totalRefundedCents = 0
+
+  for (const order of list) {
+    const key = normalizePaymentChannel(order.pay_method)
+    const bucket = accMap.get(key)
+    totalOrders += 1
+    bucket.totalOrders += 1
+
+    if (PAID_GROSS_STATUSES.has(order.status)) {
+      const amountCents = toSafeAmountCents(order.amount)
+      const refCents = rawRefundedCentsOf(order, amountCents)
+      totalPaidCount += 1
+      bucket.paidCount += 1
+      totalGrossPaidCents += amountCents
+      bucket.grossPaidCents += amountCents
+      totalRefundedCents += refCents
+      bucket.refundedCents += refCents
+      if (refCents > 0 || order.status === 'REFUNDED' || order.status === 'PARTIALLY_REFUNDED') {
+        totalRefundedCount += 1
+        bucket.refundedCount += 1
+      }
+    }
+  }
+
+  const totalNetPaidCents = Math.max(0, totalGrossPaidCents - totalRefundedCents)
+  const overallConversionPct =
+    totalOrders > 0 ? Number(((totalPaidCount / totalOrders) * 100).toFixed(1)) : 0
+
+  const channels = PAYMENT_CHANNEL_DEFS.map((def) => {
+    const b = accMap.get(def.channel)
+    const netPaidCents = Math.max(0, b.grossPaidCents - b.refundedCents)
+    const conversionPct =
+      b.totalOrders > 0 ? Number(((b.paidCount / b.totalOrders) * 100).toFixed(1)) : 0
+    const orderSharePct =
+      totalOrders > 0 ? Number(((b.totalOrders / totalOrders) * 100).toFixed(1)) : 0
+    const netSharePct =
+      totalNetPaidCents > 0 ? Number(((netPaidCents / totalNetPaidCents) * 100).toFixed(1)) : 0
+    const barPct =
+      totalNetPaidCents > 0
+        ? netPaidCents > 0
+          ? Math.max(6, Math.round((netPaidCents / totalNetPaidCents) * 100))
+          : 0
+        : totalOrders > 0 && b.totalOrders > 0
+          ? Math.max(6, Math.round((b.totalOrders / totalOrders) * 100))
+          : 0
+
+    return {
+      channel: b.channel,
+      label: b.label,
+      shortLabel: b.shortLabel,
+      totalOrders: b.totalOrders,
+      paidCount: b.paidCount,
+      refundedCount: b.refundedCount,
+      conversionPct,
+      orderSharePct,
+      grossPaidCents: b.grossPaidCents,
+      refundedCents: b.refundedCents,
+      netPaidCents,
+      grossPaidAmount: (b.grossPaidCents / 100).toFixed(2),
+      refundedAmount: (b.refundedCents / 100).toFixed(2),
+      netPaidAmount: (netPaidCents / 100).toFixed(2),
+      netSharePct,
+      barPct,
+    }
+  })
+
+  return {
+    totalOrders,
+    totalPaidCount,
+    totalRefundedCount,
+    overallConversionPct,
+    totalGrossPaidCents,
+    totalRefundedCents,
+    totalNetPaidCents,
+    totalGrossPaidAmount: (totalGrossPaidCents / 100).toFixed(2),
+    totalRefundedAmount: (totalRefundedCents / 100).toFixed(2),
+    totalNetPaidAmount: (totalNetPaidCents / 100).toFixed(2),
+    barMetric: totalNetPaidCents > 0 ? 'net_revenue' : 'order_volume',
+    channels,
+  }
+}

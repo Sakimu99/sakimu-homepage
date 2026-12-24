@@ -54,6 +54,7 @@ import {
   computeConversionLatencyAndTierFunnel,
   computeFilteredShareSummary,
   computeOrderAgingBucketsAndWeeklyTrend,
+  computePaymentChannelSplit,
   computePeriodComparison,
   computeProjectTypeBreakdown,
   computeRefundAndNetMetrics,
@@ -472,6 +473,7 @@ export default function Admin() {
     [orders, compareDays, nowMs],
   )
   const typeBreakdown = useMemo(() => computeProjectTypeBreakdown(filteredOrders), [filteredOrders])
+  const channelSplit = useMemo(() => computePaymentChannelSplit(filteredOrders), [filteredOrders])
   const latencyFunnel = useMemo(
     () => computeConversionLatencyAndTierFunnel(filteredOrders),
     [filteredOrders],
@@ -1210,6 +1212,63 @@ export default function Admin() {
                         <div
                           className="h-full rounded-full bg-gradient-to-r from-[#f27dab] to-[#8b5fbf]"
                           style={{ width: `${Math.min(100, Math.max(0, item.revenueSharePct))}%` }}
+                        />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            )}
+
+            {channelSplit.totalOrders > 0 && (
+              <section
+                aria-label="支付渠道转化与净收拆解"
+                data-admin-channel-split
+                className="mt-4 rounded-3xl border border-pink-100 bg-white p-4 shadow-sm sm:p-5"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="text-xs font-black tracking-wide text-[#2e3060]">
+                    支付渠道转化与净收拆解（PC page vs 移动 wap）
+                  </h2>
+                  <span className="font-mono text-[11px] font-semibold tabular-nums text-[#8b8fd0]">
+                    共 {channelSplit.totalOrders} 单 · 已付 {channelSplit.totalPaidCount} · 转化{' '}
+                    {channelSplit.overallConversionPct.toFixed(1)}% · 净收 ¥{channelSplit.totalNetPaidAmount}
+                  </span>
+                </div>
+                <div className="mt-3 grid gap-2.5 sm:grid-cols-3">
+                  {channelSplit.channels.map((ch) => (
+                    <div
+                      key={ch.channel}
+                      data-channel-card={ch.channel}
+                      className="min-w-0 rounded-2xl border border-pink-50 bg-[#fffafc] p-3"
+                    >
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <span className="truncate font-bold text-[#2e3060]">{ch.label}</span>
+                        <span className="shrink-0 font-mono font-bold tabular-nums text-[#e2548f]">
+                          ¥{ch.netPaidAmount}
+                        </span>
+                      </div>
+                      <div className="mt-1.5 flex flex-wrap items-center justify-between gap-1 font-mono text-[11px] tabular-nums text-[#6b6e9e]">
+                        <span>
+                          订单 {ch.totalOrders} · 已付 {ch.paidCount} · 退款 {ch.refundedCount}
+                        </span>
+                        <span>
+                          转化 {ch.conversionPct.toFixed(1)}% · 净收占比 {ch.netSharePct.toFixed(1)}%
+                        </span>
+                      </div>
+                      <div className="mt-1 font-mono text-[11px] tabular-nums text-[#8b8fd0]">
+                        毛收 ¥{ch.grossPaidAmount} · 退款 ¥{ch.refundedAmount}
+                      </div>
+                      <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-pink-100" aria-hidden="true">
+                        <div
+                          className={`h-full rounded-full ${
+                            ch.channel === 'page'
+                              ? 'bg-gradient-to-r from-[#f27dab] to-[#8b5fbf]'
+                              : ch.channel === 'wap'
+                                ? 'bg-[#1677FF]'
+                                : 'bg-slate-400'
+                          }`}
+                          style={{ width: `${Math.min(100, Math.max(0, ch.barPct))}%` }}
                         />
                       </div>
                     </div>

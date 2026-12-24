@@ -40,6 +40,10 @@ import {
   resolveInitialBriefState,
   writeBriefDraft,
 } from '../../shared/brief-draft.js'
+import {
+  evaluateBriefReadiness,
+  MAX_BRIEF_CONTACT_CHARS,
+} from '../../shared/brief-readiness.js'
 
 async function copyTextFallback(text: string): Promise<boolean> {
   try {
@@ -90,6 +94,7 @@ function BriefBuilderSection({ preset }: { preset: BriefDeepLinkPreset }) {
   const [briefBudget, setBriefBudget] = useState<string>(initialState.budget)
   const [briefGoal, setBriefGoal] = useState(initialState.goal)
   const [briefRef, setBriefRef] = useState(initialState.reference)
+  const [briefContact, setBriefContact] = useState('')
   const [briefStatus, setBriefStatus] = useState('')
   const [showPrefillNotice, setShowPrefillNotice] = useState(initialState.hasPreset)
   const [draftState, setDraftState] = useState<'none' | 'restored' | 'saved'>(
@@ -170,6 +175,18 @@ function BriefBuilderSection({ preset }: { preset: BriefDeepLinkPreset }) {
     [briefType, briefScale, briefTimeline, briefBudget, briefGoal, briefRef],
   )
 
+  const readiness = useMemo(
+    () =>
+      evaluateBriefReadiness({
+        projectType: briefType,
+        budget: briefBudget,
+        timeline: briefTimeline,
+        goal: briefGoal,
+        contact: briefContact,
+      }),
+    [briefType, briefBudget, briefTimeline, briefGoal, briefContact],
+  )
+
   async function handleCopyBrief() {
     const ok = await copyTextFallback(brief.briefText)
     if (!mountedRef.current) return
@@ -237,6 +254,7 @@ function BriefBuilderSection({ preset }: { preset: BriefDeepLinkPreset }) {
     setBriefBudget(BRIEF_BUDGETS[1])
     setBriefGoal('')
     setBriefRef('')
+    setBriefContact('')
     setBriefStatus('')
     setShowPrefillNotice(false)
   }
@@ -252,6 +270,7 @@ function BriefBuilderSection({ preset }: { preset: BriefDeepLinkPreset }) {
     setBriefBudget(BRIEF_BUDGETS[1])
     setBriefGoal('')
     setBriefRef('')
+    setBriefContact('')
     setShowPrefillNotice(false)
     setBriefStatus('已清除本地保存的需求草稿')
     if (briefCopyTimerRef.current) window.clearTimeout(briefCopyTimerRef.current)
@@ -457,9 +476,85 @@ function BriefBuilderSection({ preset }: { preset: BriefDeepLinkPreset }) {
                   />
                 </div>
               </div>
+
+              <div>
+                <label htmlFor="brief-contact" className="block text-xs font-bold text-[#2e3060]">
+                  7. 您的联系方式（选填，用于 24h 内直达回复，仅本页内存评估不落盘）
+                </label>
+                <input
+                  id="brief-contact"
+                  type="text"
+                  maxLength={MAX_BRIEF_CONTACT_CHARS}
+                  value={briefContact}
+                  onChange={(event) => setBriefContact(event.target.value)}
+                  placeholder="例如：name@example.com / 手机号 / 微信号"
+                  className="mt-1.5 w-full rounded-2xl border border-pink-100 bg-[#fffafc] px-3.5 py-2.5 text-xs text-[#2e3060] outline-none placeholder:text-[#b8bad8] focus:border-[#f27dab]"
+                />
+              </div>
             </div>
 
             <div className="flex flex-col rounded-3xl border border-dashed border-pink-200 bg-[#fffafc] p-5">
+              <div
+                data-brief-readiness
+                data-readiness-score={readiness.score}
+                data-readiness-level={readiness.level}
+                className="no-print mb-4 rounded-2xl border border-pink-100 bg-white p-3.5"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-[#2e3060]">需求完整度评估</span>
+                  <span
+                    role="status"
+                    aria-live="polite"
+                    data-brief-readiness-status
+                    className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 font-mono text-[11px] font-bold tabular-nums ${
+                      readiness.tier === 'high'
+                        ? 'bg-emerald-50 text-emerald-700'
+                        : readiness.tier === 'medium'
+                          ? 'bg-purple-50 text-[#6f48a3]'
+                          : 'bg-amber-50 text-amber-700'
+                    }`}
+                  >
+                    {readiness.score} / {readiness.maxScore} · {readiness.level}
+                  </span>
+                </div>
+                <div
+                  role="progressbar"
+                  aria-label="需求简报完整度评分"
+                  aria-valuemin={0}
+                  aria-valuemax={readiness.maxScore}
+                  aria-valuenow={readiness.score}
+                  className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-pink-100"
+                >
+                  <div
+                    className={`h-full rounded-full transition-all ${
+                      readiness.tier === 'high'
+                        ? 'bg-emerald-500'
+                        : readiness.tier === 'medium'
+                          ? 'bg-gradient-to-r from-[#f27dab] to-[#8b5fbf]'
+                          : 'bg-amber-400'
+                    }`}
+                    style={{ width: `${readiness.score}%` }}
+                  />
+                </div>
+                {readiness.missingItems.length > 0 ? (
+                  <ul
+                    data-brief-readiness-hints
+                    className="mt-2 space-y-1 text-[11px] leading-relaxed text-[#6b6e9e]"
+                  >
+                    {readiness.missingItems.map((hint) => (
+                      <li key={hint}>· {hint}</li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p
+                    data-brief-readiness-hints
+                    className="mt-2 text-[11px] font-semibold text-emerald-700"
+                  >
+                    5 项关键维度已齐全，可直接复制或发邮件获取精准方案与排期。
+                  </p>
+                )}
+              </div>
+
               <div className="text-xs font-bold text-[#8b5fbf]">实时生成的项目需求简报</div>
               <pre
                 data-brief-preview

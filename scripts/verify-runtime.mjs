@@ -254,8 +254,14 @@ async function runWithNodePlaywright(chromium, origin) {
           if (copyBtnCount < 1) failures.push('/contact copy button missing aria-live="polite"')
         }
         if (spec.path === '/contact') {
+          const initScore = await page.locator('[data-brief-readiness]').getAttribute('data-readiness-score')
           await page.click('[data-brief-type="管理系统"]')
           await page.fill('#brief-goal', '内部审批与监控告警中台')
+          const midScore = await page.locator('[data-brief-readiness]').getAttribute('data-readiness-score')
+          await page.fill('#brief-goal', '内部审批与监控告警中台，需要多角色权限隔离与定时审计巡检看板')
+          await page.fill('#brief-contact', 'client@sakimu.cn')
+          const fullScore = await page.locator('[data-brief-readiness]').getAttribute('data-readiness-score')
+          const fullLevel = await page.locator('[data-brief-readiness]').getAttribute('data-readiness-level')
           const previewText = (await page.locator('[data-brief-preview]').textContent()) || ''
           const estHref = (await page.locator('[data-brief-to-estimator]').getAttribute('href')) || ''
           await page.click('[data-brief-copy]')
@@ -269,16 +275,22 @@ async function runWithNodePlaywright(chromium, origin) {
             const hdr = document.querySelector('header')
             const ftr = document.querySelector('footer')
             const btn = document.querySelector('[data-brief-print]')
+            const readiness = document.querySelector('[data-brief-readiness]')
             const sla = document.querySelector('[data-brief-sla-checklist]')
             return (
               (!hdr || getComputedStyle(hdr).display === 'none') &&
               (!ftr || getComputedStyle(ftr).display === 'none') &&
               Boolean(btn && getComputedStyle(btn.parentElement || btn).display === 'none') &&
+              Boolean(readiness && getComputedStyle(readiness).display === 'none') &&
               Boolean(sla && getComputedStyle(sla).display !== 'none')
             )
           })
           await page.emulateMedia({ media: 'screen' })
           if (
+            initScore !== '45' ||
+            midScore !== '60' ||
+            fullScore !== '100' ||
+            fullLevel !== '高质量需求' ||
             !previewText.includes('项目类型：管理系统') ||
             !previewText.includes('内部审批与监控告警中台') ||
             !estHref.includes('est_type=admin-ops') ||
@@ -288,7 +300,7 @@ async function runWithNodePlaywright(chromium, origin) {
             printBtnCount !== 1 ||
             !contactPrintOk
           ) {
-            failures.push(`${vpName} /contact brief builder or print SLA failed (href=${estHref}, status=${briefStatus}, dl=${briefDlStatus}, printOk=${contactPrintOk})`)
+            failures.push(`${vpName} /contact brief builder or readiness/print SLA failed (scores=${initScore}->${midScore}->${fullScore}/${fullLevel}, href=${estHref}, status=${briefStatus}, dl=${briefDlStatus}, printOk=${contactPrintOk})`)
           }
         }
         if (spec.path === '/services') {
@@ -629,6 +641,11 @@ async function runWithNodePlaywright(chromium, origin) {
     if (!breakdownText.includes('管理系统') || !breakdownText.includes('订单 1')) {
       failures.push(`e2e: admin project-type breakdown card missing or stale: ${breakdownText}`)
     }
+    const channelCardCount = await e2ePage.locator('[data-admin-channel-split] [data-channel-card]').count()
+    const pageChannelText = (await e2ePage.locator('[data-channel-card="page"]').textContent()) || ''
+    if (channelCardCount !== 3 || !pageChannelText.includes('订单 1')) {
+      failures.push(`e2e: admin payment channel split invalid (cards=${channelCardCount}, page=${pageChannelText})`)
+    }
     const shareBannerText = (await e2ePage.locator('[data-admin-share-banner]').textContent()) || ''
     if (!shareBannerText.includes('100.0%') || !shareBannerText.includes('将导出 1 条')) {
       failures.push(`e2e: admin filtered-share banner invalid: ${shareBannerText}`)
@@ -872,8 +889,14 @@ with sync_playwright() as p:
                 if page.locator('button[type="button"][aria-live="polite"]').count() < 1:
                     failures.append('/contact copy button missing aria-live="polite"')
             if route == "/contact":
+                init_score = page.locator("[data-brief-readiness]").get_attribute("data-readiness-score")
                 page.click('[data-brief-type="管理系统"]')
                 page.fill("#brief-goal", "内部审批与监控告警中台")
+                mid_score = page.locator("[data-brief-readiness]").get_attribute("data-readiness-score")
+                page.fill("#brief-goal", "内部审批与监控告警中台，需要多角色权限隔离与定时审计巡检看板")
+                page.fill("#brief-contact", "client@sakimu.cn")
+                full_score = page.locator("[data-brief-readiness]").get_attribute("data-readiness-score")
+                full_level = page.locator("[data-brief-readiness]").get_attribute("data-readiness-level")
                 prev_txt = page.locator("[data-brief-preview]").text_content() or ""
                 est_href = page.locator("[data-brief-to-estimator]").get_attribute("href") or ""
                 page.click("[data-brief-copy]")
@@ -887,12 +910,13 @@ with sync_playwright() as p:
                   const hdr = document.querySelector('header');
                   const ftr = document.querySelector('footer');
                   const btn = document.querySelector('[data-brief-print]');
+                  const readiness = document.querySelector('[data-brief-readiness]');
                   const sla = document.querySelector('[data-brief-sla-checklist]');
-                  return (!hdr || getComputedStyle(hdr).display === 'none') && (!ftr || getComputedStyle(ftr).display === 'none') && Boolean(btn && getComputedStyle(btn.parentElement || btn).display === 'none') && Boolean(sla && getComputedStyle(sla).display !== 'none');
+                  return (!hdr || getComputedStyle(hdr).display === 'none') && (!ftr || getComputedStyle(ftr).display === 'none') && Boolean(btn && getComputedStyle(btn.parentElement || btn).display === 'none') && Boolean(readiness && getComputedStyle(readiness).display === 'none') && Boolean(sla && getComputedStyle(sla).display !== 'none');
                 }""")
                 page.emulate_media(media="screen")
-                if "项目类型：管理系统" not in prev_txt or "内部审批与监控告警中台" not in prev_txt or "est_type=admin-ops" not in est_href or "已复制" not in brief_st or "sakimu-project-brief.md" not in brief_dl or "交付确认清单" not in sla_txt or pbtn_cnt != 1 or not c_print_ok:
-                    failures.append(f"{vp_name} /contact brief builder or print SLA failed (href={est_href}, status={brief_st}, dl={brief_dl}, printOk={c_print_ok})")
+                if init_score != "45" or mid_score != "60" or full_score != "100" or full_level != "高质量需求" or "项目类型：管理系统" not in prev_txt or "内部审批与监控告警中台" not in prev_txt or "est_type=admin-ops" not in est_href or "已复制" not in brief_st or "sakimu-project-brief.md" not in brief_dl or "交付确认清单" not in sla_txt or pbtn_cnt != 1 or not c_print_ok:
+                    failures.append(f"{vp_name} /contact brief builder or readiness/print SLA failed (scores={init_score}->{mid_score}->{full_score}/{full_level}, href={est_href}, status={brief_st}, dl={brief_dl}, printOk={c_print_ok})")
             if route == "/services":
                 if page.locator("[data-compare-row]").count() != 4:
                     failures.append(f"{vp_name} /services comparison matrix did not render 4 rows")
@@ -1140,6 +1164,10 @@ with sync_playwright() as p:
     brk_txt = e2e_page.locator('[data-admin-type-breakdown]').text_content() or ""
     if "管理系统" not in brk_txt or "订单 1" not in brk_txt:
         failures.append(f"e2e: admin project-type breakdown card missing or stale: {brk_txt}")
+    ch_cnt = e2e_page.locator('[data-admin-channel-split] [data-channel-card]').count()
+    page_ch_txt = e2e_page.locator('[data-channel-card="page"]').text_content() or ""
+    if ch_cnt != 3 or "订单 1" not in page_ch_txt:
+        failures.append(f"e2e: admin payment channel split invalid (cards={ch_cnt}, page={page_ch_txt})")
     share_txt = e2e_page.locator('[data-admin-share-banner]').text_content() or ""
     if "100.0%" not in share_txt or "将导出 1 条" not in share_txt:
         failures.append(f"e2e: admin filtered-share banner invalid: {share_txt}")

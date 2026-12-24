@@ -49,6 +49,11 @@ import {
   writeBriefDraft,
 } from '../shared/brief-draft.js'
 import {
+  BRIEF_READINESS_DIMENSIONS,
+  evaluateBriefReadiness,
+  isValidBriefContact,
+} from '../shared/brief-readiness.js'
+import {
   MAX_CASE_COMPARE,
   buildCaseComparisonMatrix,
   buildCompareContactHref,
@@ -58,12 +63,14 @@ import {
 import {
   MAX_CSV_EXPORT_ROWS,
   MAX_EXECUTIVE_DIGEST_BYTES,
+  PAYMENT_CHANNEL_DEFS,
   buildAdminExecutiveDigestMarkdown,
   buildFilteredOrdersCsv,
   buildOrdersCsv,
   computeConversionLatencyAndTierFunnel,
   computeFilteredShareSummary,
   computeOrderAgingBucketsAndWeeklyTrend,
+  computePaymentChannelSplit,
   computePeriodComparison,
   computeProjectTypeBreakdown,
   computeRefundAndNetMetrics,
@@ -1468,5 +1475,187 @@ describe('case-study & admin order filter helpers', () => {
     assert.equal(priorWeek.netPaidAmount, '2.50')
     assert.equal(rep.totalWindowNetCents, 935)
     assert.equal(rep.totalWindowNetAmount, '9.35')
+  })
+
+  it('evaluates /contact brief readiness deterministically across 5 dimensions (0 empty -> partial -> 100 full)', () => {
+    assert.equal(BRIEF_READINESS_DIMENSIONS.length, 5)
+    assert.equal(
+      BRIEF_READINESS_DIMENSIONS.reduce((sum, d) => sum + d.maxPoints, 0),
+      100,
+    )
+
+    // 0-score empty state
+    const empty = evaluateBriefReadiness({})
+    assert.equal(empty.score, 0)
+    assert.equal(empty.maxScore, 100)
+    assert.equal(empty.level, '待补充')
+    assert.equal(empty.tier, 'low')
+    assert.equal(empty.completedCount, 0)
+    assert.equal(empty.missingItems.length, 5)
+    assert.equal(evaluateBriefReadiness(null).score, 0)
+
+    // Partial state: 3 core selects (45) + short goal (15) + invalid contact (0) => 60 ('可评估')
+    const partial = evaluateBriefReadiness({
+      projectType: 'AI 应用',
+      budget: '¥1万 ~ ¥3万',
+      timeline: '常规排期 (3~6 周)',
+      goal: '做一个知识库机器人',
+      contact: '123',
+    })
+    assert.equal(partial.score, 60)
+    assert.equal(partial.level, '可评估')
+    assert.equal(partial.tier, 'medium')
+    assert.equal(partial.completedCount, 3)
+    assert.equal(partial.missingItems.length, 2)
+    assert.ok(partial.missingItems.some((m) => m.includes('≥ 20 字')))
+    assert.ok(partial.missingItems.some((m) => m.includes('联系方式格式不完整')))
+
+    // 80-score rich goal without contact => still '可评估'
+    const richNoContact = evaluateBriefReadiness({
+      serviceType: '管理系统',
+      budget: '¥3万以上 / 按模块评估',
+      timeline: '越快越好 (2 周内)',
+      description: '需要建设支持多角色权限隔离、审批流与实时告警监控的内部运维平台',
+      contact: '',
+    })
+    assert.equal(richNoContact.score, 80)
+    assert.equal(richNoContact.level, '可评估')
+    assert.equal(richNoContact.completedCount, 4)
+    assert.equal(richNoContact.missingItems.length, 1)
+
+    // 100-score full boundary state => '高质量需求'
+    const full = evaluateBriefReadiness({
+      projectType: '管理系统',
+      budget: '¥3万以上 / 按模块评估',
+      timeline: '越快越好 (2 周内)',
+      goal: '需要建设支持多角色权限隔离、审批流与实时告警监控的内部运维平台',
+      contact: 'client@sakimu.cn',
+    })
+    assert.equal(full.score, 100)
+    assert.equal(full.level, '高质量需求')
+    assert.equal(full.tier, 'high')
+    assert.equal(full.completedCount, 5)
+    assert.deepEqual(full.missingItems, [])
+
+    // Contact format validator boundaries
+    assert.equal(isValidBriefContact('user@example.com'), true)
+    assert.equal(isValidBriefContact('13800138000'), true)
+    assert.equal(isValidBriefContact('wechat_dev01'), true)
+    assert.equal(isValidBriefContact('微信: sakimu_2026'), true)
+    assert.equal(isValidBriefContact('123456789'), true)
+    assert.equal(isValidBriefContact(''), false)
+    assert.equal(isValidBriefContact('ab'), false)
+    assert.equal(isValidBriefContact('123'), false)
+  })
+
+  it('computes payment channel split (page / wap / other) with exact integer-cent conservation and zero-denominator safety', () => {
+    assert.deepEqual(
+      PAYMENT_CHANNEL_DEFS.map((d) => d.channel),
+      ['page', 'wap', 'other'],
+    )
+
+    // Empty & null safety (zero NaN / Infinity)
+    const empty = computePaymentChannelSplit([])
+    assert.equal(empty.totalOrders, 0)
+    assert.equal(empty.totalPaidCount, 0)
+    assert.equal(empty.totalRefundedCount, 0)
+    assert.equal(empty.overallConversionPct, 0)
+    assert.equal(empty.totalGrossPaidCents, 0)
+    assert.equal(empty.totalRefundedCents, 0)
+    assert.equal(empty.totalNetPaidCents, 0)
+    assert.equal(empty.totalNetPaidAmount, '0.00')
+    assert.equal(empty.channels.length, 3)
+    for (const ch of empty.channels) {
+      assert.equal(ch.conversionPct, 0)
+      assert.equal(ch.netSharePct, 0)
+      assert.equal(ch.barPct, 0)
+    }
+    assert.deepEqual(computePaymentChannelSplit(null), empty)
+
+    // Mixed page / wap / other orders with integer-cent exactness
+    const orders = [
+      { status: 'PAID', pay_method: 'page', amount: '10.10', refunded_amount: '0.00' }, // +1010c net
+      { status: 'PARTIALLY_REFUNDED', pay_method: 'PAGE', amount: '20.20', refunded_amount: '5.10' }, // +1510c net
+      { status: 'PENDING', pay_method: 'page', amount: '5.00' }, // unpaid
+      { status: 'PAID', pay_method: 'wap', amount: '5.55', refunded_amount: '0.00' }, // +555c net
+      { status: 'REFUNDED', pay_method: 'wap', amount: '5.00', refunded_amount: '5.00' }, // 0c net, refunded
+      { status: 'PAID', pay_method: 'unknown', amount: '4.25', refunded_amount: '0.00' }, // other +425c net
+      { status: 'CLOSED', pay_method: '', amount: '5.00' }, // other unpaid
+    ]
+
+    const split = computePaymentChannelSplit(orders)
+    assert.equal(split.totalOrders, 7)
+    assert.equal(split.totalPaidCount, 5)
+    assert.equal(split.totalRefundedCount, 2)
+    assert.equal(split.overallConversionPct, 71.4)
+    // Gross: 1010 + 2020 + 555 + 500 + 425 = 4510c; Refunded: 510 + 500 = 1010c; Net: 3500c
+    assert.equal(split.totalGrossPaidCents, 4510)
+    assert.equal(split.totalRefundedCents, 1010)
+    assert.equal(split.totalNetPaidCents, 3500)
+    assert.equal(split.totalGrossPaidAmount, '45.10')
+    assert.equal(split.totalRefundedAmount, '10.10')
+    assert.equal(split.totalNetPaidAmount, '35.00')
+    assert.equal(split.barMetric, 'net_revenue')
+
+    const byChannel = Object.fromEntries(split.channels.map((c) => [c.channel, c]))
+    assert.equal(byChannel.page.totalOrders, 3)
+    assert.equal(byChannel.page.paidCount, 2)
+    assert.equal(byChannel.page.refundedCount, 1)
+    assert.equal(byChannel.page.conversionPct, 66.7)
+    assert.equal(byChannel.page.grossPaidCents, 3030)
+    assert.equal(byChannel.page.refundedCents, 510)
+    assert.equal(byChannel.page.netPaidCents, 2520)
+    assert.equal(byChannel.page.netPaidAmount, '25.20')
+    assert.equal(byChannel.page.netSharePct, 72)
+
+    assert.equal(byChannel.wap.totalOrders, 2)
+    assert.equal(byChannel.wap.paidCount, 2)
+    assert.equal(byChannel.wap.refundedCount, 1)
+    assert.equal(byChannel.wap.conversionPct, 100)
+    assert.equal(byChannel.wap.grossPaidCents, 1055)
+    assert.equal(byChannel.wap.refundedCents, 500)
+    assert.equal(byChannel.wap.netPaidCents, 555)
+    assert.equal(byChannel.wap.netPaidAmount, '5.55')
+    assert.equal(byChannel.wap.netSharePct, 15.9)
+
+    assert.equal(byChannel.other.totalOrders, 2)
+    assert.equal(byChannel.other.paidCount, 1)
+    assert.equal(byChannel.other.refundedCount, 0)
+    assert.equal(byChannel.other.conversionPct, 50)
+    assert.equal(byChannel.other.netPaidCents, 425)
+    assert.equal(byChannel.other.netSharePct, 12.1)
+
+    // Strict conservation across all 3 channels
+    assert.equal(
+      split.channels.reduce((s, c) => s + c.totalOrders, 0),
+      split.totalOrders,
+    )
+    assert.equal(
+      split.channels.reduce((s, c) => s + c.paidCount, 0),
+      split.totalPaidCount,
+    )
+    assert.equal(
+      split.channels.reduce((s, c) => s + c.refundedCount, 0),
+      split.totalRefundedCount,
+    )
+    assert.equal(
+      split.channels.reduce((s, c) => s + c.grossPaidCents, 0),
+      split.totalGrossPaidCents,
+    )
+    assert.equal(
+      split.channels.reduce((s, c) => s + c.refundedCents, 0),
+      split.totalRefundedCents,
+    )
+    assert.equal(
+      split.channels.reduce((s, c) => s + c.netPaidCents, 0),
+      split.totalNetPaidCents,
+    )
+    assert.equal(split.totalGrossPaidCents - split.totalRefundedCents, split.totalNetPaidCents)
+
+    // All-PENDING fallback bar mode uses order_volume without division by zero
+    const pendingOnly = computePaymentChannelSplit([{ status: 'PENDING', pay_method: 'page', amount: '5.00' }])
+    assert.equal(pendingOnly.barMetric, 'order_volume')
+    assert.equal(pendingOnly.channels[0].netSharePct, 0)
+    assert.equal(pendingOnly.channels[0].barPct, 100)
   })
 })

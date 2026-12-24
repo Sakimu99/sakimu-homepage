@@ -247,3 +247,49 @@ export declare function computeOrderAgingBucketsAndWeeklyTrend(
   orders?: readonly unknown[],
   options?: { nowMs?: number; weeks?: number },
 ): OrderAgingAndWeeklyTrendReport
+
+export type PaymentChannelKey = 'page' | 'wap' | 'other'
+
+export interface PaymentChannelSplitItem {
+  channel: PaymentChannelKey
+  label: string
+  shortLabel: string
+  totalOrders: number
+  paidCount: number
+  refundedCount: number
+  conversionPct: number
+  orderSharePct: number
+  grossPaidCents: number
+  refundedCents: number
+  netPaidCents: number
+  grossPaidAmount: string
+  refundedAmount: string
+  netPaidAmount: string
+  netSharePct: number
+  barPct: number
+}
+
+export interface PaymentChannelSplitReport {
+  totalOrders: number
+  totalPaidCount: number
+  totalRefundedCount: number
+  overallConversionPct: number
+  totalGrossPaidCents: number
+  totalRefundedCents: number
+  totalNetPaidCents: number
+  totalGrossPaidAmount: string
+  totalRefundedAmount: string
+  totalNetPaidAmount: string
+  barMetric: 'net_revenue' | 'order_volume'
+  channels: PaymentChannelSplitItem[]
+}
+
+export declare const PAYMENT_CHANNEL_DEFS: readonly {
+  readonly channel: PaymentChannelKey
+  readonly label: string
+  readonly shortLabel: string
+}[]
+
+export declare function computePaymentChannelSplit(
+  orders?: readonly unknown[],
+): PaymentChannelSplitReport
