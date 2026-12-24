@@ -44,6 +44,10 @@ import {
   evaluateBriefReadiness,
   MAX_BRIEF_CONTACT_CHARS,
 } from '../../shared/brief-readiness.js'
+import {
+  buildDeliveryTimelinePreview,
+  resolveDeliveryTimelineTierForProjectType,
+} from '../../shared/service-matrix.js'
 
 async function copyTextFallback(text: string): Promise<boolean> {
   try {
@@ -185,6 +189,11 @@ function BriefBuilderSection({ preset }: { preset: BriefDeepLinkPreset }) {
         contact: briefContact,
       }),
     [briefType, briefBudget, briefTimeline, briefGoal, briefContact],
+  )
+
+  const contactTimeline = useMemo(
+    () => buildDeliveryTimelinePreview(resolveDeliveryTimelineTierForProjectType(briefType)),
+    [briefType],
   )
 
   async function handleCopyBrief() {
@@ -573,6 +582,36 @@ function BriefBuilderSection({ preset }: { preset: BriefDeepLinkPreset }) {
                   <li>· 交付物标准：完整源码 100% 归属客户、部署运维手册与环境配置清单</li>
                   <li>· 质量与安全：响应头/权限校验与核心流程回归通过，交付后享免费质保修复</li>
                 </ul>
+              </div>
+
+              <div
+                data-contact-timeline-preview={contactTimeline.tierId}
+                className="mt-3 rounded-2xl border border-pink-100 bg-white p-3.5 text-[11px] leading-relaxed text-[#4b4e9b]"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-black text-[#2e3060]">
+                    预计 4 阶段交付节点（{contactTimeline.tierName}）
+                  </span>
+                  <span className="font-mono font-semibold tabular-nums text-[#8b5fbf]">
+                    共 {contactTimeline.totalDays} 工作日
+                  </span>
+                </div>
+                <ol className="mt-2 space-y-1.5 text-[#6b6e9e]">
+                  {contactTimeline.stages.map((stage) => (
+                    <li
+                      key={stage.id}
+                      data-contact-timeline-stage={stage.id}
+                      className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5"
+                    >
+                      <span className="font-semibold text-[#2e3060]">
+                        0{stage.index}. {stage.name}
+                      </span>
+                      <span className="font-mono text-[11px] tabular-nums text-[#e2548f]">
+                        {stage.dayRangeLabel}（{stage.durationDays}d）
+                      </span>
+                    </li>
+                  ))}
+                </ol>
               </div>
 
               <div className="no-print mt-4 flex flex-wrap gap-2">

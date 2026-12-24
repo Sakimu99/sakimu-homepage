@@ -402,3 +402,32 @@ export declare const ORDER_WEEKTYPE_DEFS: readonly {
 export declare function computeOrderDaypartCadence(
   orders?: readonly unknown[],
 ): OrderDaypartCadenceReport
+
+export declare const ADMIN_OPS_SNAPSHOT_SCHEMA: 'sakimu-admin-ops-snapshot-1'
+export declare const MAX_ADMIN_OPS_SNAPSHOT_BYTES: number
+
+export interface AdminExecutiveSnapshotOptions {
+  siteName?: string
+  windowLabel?: string
+  statusLabel?: string
+  stalePendingHours?: number
+  nowMs?: number
+  maxBytes?: number
+}
+
+export interface AdminExecutiveSnapshotResult {
+  schema: 'sakimu-admin-ops-snapshot-1'
+  filename: string
+  json: string
+  byteLength: number
+  truncated: boolean
+  totalOrders: number
+  paidOriginCount: number
+  netPaidAmount: string
+  anomalyStatus: AdminAnomalyOverallStatus
+}
+
+export declare function buildAdminExecutiveSnapshotJson(
+  orders?: readonly unknown[],
+  options?: AdminExecutiveSnapshotOptions,
+): AdminExecutiveSnapshotResult

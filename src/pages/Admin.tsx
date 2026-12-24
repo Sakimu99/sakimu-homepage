@@ -50,6 +50,7 @@ import {
 } from '../../shared/filters.js'
 import {
   buildAdminExecutiveDigestMarkdown,
+  buildAdminExecutiveSnapshotJson,
   buildFilteredOrdersCsv,
   computeConversionLatencyAndTierFunnel,
   computeCustomerFrequencyCohorts,
@@ -580,6 +581,40 @@ export default function Admin() {
     }, 2200)
   }
 
+  function handleExportOpsSnapshot() {
+    const statusLabel = STATUS_OPTIONS.find((opt) => opt.value === status)?.label ?? '全部订单'
+    const windowLabel = DATE_WINDOW_OPTIONS.find((opt) => opt.value === dateWindow)?.label ?? '全部时间'
+    const snapshot = buildAdminExecutiveSnapshotJson(filteredOrders, {
+      windowLabel,
+      statusLabel,
+      stalePendingHours: ORDER_AGING_WARN_HOURS,
+      nowMs,
+    })
+    const blob = new Blob([snapshot.json], { type: 'application/json;charset=utf-8' })
+    const objectUrl = URL.createObjectURL(blob)
+    blobUrlsRef.current.add(objectUrl)
+    try {
+      const anchor = document.createElement('a')
+      anchor.href = objectUrl
+      anchor.download = snapshot.filename
+      anchor.style.display = 'none'
+      document.body.appendChild(anchor)
+      anchor.click()
+      anchor.remove()
+    } finally {
+      const timerId = window.setTimeout(() => {
+        URL.revokeObjectURL(objectUrl)
+        blobUrlsRef.current.delete(objectUrl)
+        blobTimersRef.current.delete(timerId)
+      }, 1000)
+      blobTimersRef.current.add(timerId)
+    }
+    setError('')
+    setNotice(
+      `已导出零 PII 经营快照 JSON（${snapshot.filename} · ${snapshot.totalOrders} 笔 · 净实收 ¥${snapshot.netPaidAmount} CNY）`,
+    )
+  }
+
   return (
     <main className="min-h-screen bg-[#faf7fc]">
       <div className="mx-auto max-w-6xl px-4 py-10">
@@ -724,6 +759,15 @@ export default function Admin() {
                     <Copy className="h-4 w-4" aria-hidden="true" />
                   )}
                   {copiedDigest ? '已复制周报' : '复制经营周报 (.md)'}
+                </button>
+                <button
+                  type="button"
+                  data-admin-snapshot-export
+                  onClick={handleExportOpsSnapshot}
+                  className="inline-flex items-center gap-2 rounded-2xl border border-purple-200 bg-purple-50/70 px-4 py-2.5 text-sm font-semibold text-[#6f48a3] transition-colors hover:border-[#8b5fbf] hover:bg-purple-50"
+                >
+                  <Download className="h-4 w-4" aria-hidden="true" />
+                  导出经营快照 (.json)
                 </button>
                 <button
                   type="button"

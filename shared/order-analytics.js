@@ -1416,3 +1416,127 @@ export function computeOrderDaypartCadence(orders = []) {
     weekTypes,
   }
 }
+
+export const ADMIN_OPS_SNAPSHOT_SCHEMA = 'sakimu-admin-ops-snapshot-1'
+export const MAX_ADMIN_OPS_SNAPSHOT_BYTES = 65_536
+
+function utf8ByteLength(text) {
+  return new TextEncoder().encode(text).byteLength
+}
+
+/**
+ * 统一零 PII 经营快照 JSON 导出（schema: sakimu-admin-ops-snapshot-1，有界 <= 64 KiB）：
+ * 一次性聚合净实收/退款率、支付转化时效与档位漏斗、4 类经营异常、4 桶账龄/6 周趋势、
+ * 支付渠道拆解、新客/复购客户分层与 UTC+8 时段节律；绝不包含任何客户邮箱/手机号/姓名/订单号/备注明文。
+ */
+export function buildAdminExecutiveSnapshotJson(orders = [], options = {}) {
+  const list = Array.isArray(orders) ? orders.filter((o) => o && typeof o === 'object') : []
+  const refNow = typeof options.nowMs === 'number' && Number.isFinite(options.nowMs) ? options.nowMs : Date.now()
+  const staleHours =
+    typeof options.stalePendingHours === 'number' && Number.isFinite(options.stalePendingHours) && options.stalePendingHours > 0
+      ? options.stalePendingHours
+      : DEFAULT_STALE_PENDING_HOURS
+  const maxBytes =
+    typeof options.maxBytes === 'number' && Number.isFinite(options.maxBytes) && options.maxBytes >= 1024
+      ? Math.min(Math.trunc(options.maxBytes), MAX_ADMIN_OPS_SNAPSHOT_BYTES)
+      : MAX_ADMIN_OPS_SNAPSHOT_BYTES
+
+  const siteName = sanitizeDigestInline(options.siteName || '咲梦信息科技工作室', 64) || '咲梦信息科技工作室'
+  const windowLabel = sanitizeDigestInline(options.windowLabel || '全部时间', 48) || '全部时间'
+  const statusLabel = sanitizeDigestInline(options.statusLabel || '全部订单', 48) || '全部订单'
+
+  const netMetrics = computeRefundAndNetMetrics(list)
+  const rawFunnel = computeConversionLatencyAndTierFunnel(list)
+  const sanitizedTiers = rawFunnel.tiers.map((row) => ({
+    ...row,
+    tier: sanitizeDigestInline(row.tier, 48) || '未分类',
+  }))
+  const anomaliesReport = evaluateAdminOrderAnomalies(list, {
+    nowMs: refNow,
+    stalePendingHours: staleHours,
+  })
+  const agingAndWeekly = computeOrderAgingBucketsAndWeeklyTrend(list, { nowMs: refNow, weeks: 6 })
+  const channelSplit = computePaymentChannelSplit(list)
+  const customerCohorts = computeCustomerFrequencyCohorts(list)
+  const daypartCadence = computeOrderDaypartCadence(list)
+
+  const totalOrders = list.length
+  const conversionRatePct = totalOrders > 0 ? Number(((netMetrics.paidOriginCount / totalOrders) * 100).toFixed(1)) : 0
+
+  const payload = {
+    schema: ADMIN_OPS_SNAPSHOT_SCHEMA,
+    generatedAtUtc: new Date(refNow).toISOString(),
+    privacyPolicy: 'aggregated-metrics-only-zero-pii',
+    scope: {
+      siteName,
+      windowLabel,
+      statusLabel,
+      totalOrders,
+      paidOriginCount: netMetrics.paidOriginCount,
+      conversionRatePct,
+    },
+    netMetrics,
+    latencyAndFunnel: {
+      paidWithLatencyCount: rawFunnel.paidWithLatencyCount,
+      medianMinutes: rawFunnel.medianMinutes,
+      p95Minutes: rawFunnel.p95Minutes,
+      avgMinutes: rawFunnel.avgMinutes,
+      tiersTruncated: false,
+      tiers: sanitizedTiers,
+    },
+    anomalies: {
+      status: anomaliesReport.status,
+      summaryText: anomaliesReport.summaryText,
+      alertCount: anomaliesReport.alerts.length,
+      alerts: anomaliesReport.alerts.map((a) => ({
+        code: a.code,
+        severity: a.severity,
+        title: a.title,
+        summary: a.summary,
+        action: a.action,
+      })),
+    },
+    agingAndWeekly,
+    channelSplit,
+    customerCohorts,
+    daypartCadence,
+  }
+
+  let json = `${JSON.stringify(payload, null, 2)}\n`
+  let byteLength = utf8ByteLength(json)
+  let truncated = false
+
+  if (byteLength > maxBytes) {
+    truncated = true
+    payload.latencyAndFunnel.tiersTruncated = true
+    while (payload.latencyAndFunnel.tiers.length > 0 && byteLength > maxBytes) {
+      payload.latencyAndFunnel.tiers.pop()
+      json = `${JSON.stringify(payload)}\n`
+      byteLength = utf8ByteLength(json)
+    }
+    if (byteLength > maxBytes) {
+      json = `${JSON.stringify({
+        schema: ADMIN_OPS_SNAPSHOT_SCHEMA,
+        generatedAtUtc: payload.generatedAtUtc,
+        privacyPolicy: payload.privacyPolicy,
+        truncated: true,
+        scope: payload.scope,
+        netMetrics: payload.netMetrics,
+        anomaliesStatus: payload.anomalies.status,
+      })}\n`
+      byteLength = utf8ByteLength(json)
+    }
+  }
+
+  return {
+    schema: ADMIN_OPS_SNAPSHOT_SCHEMA,
+    filename: 'sakimu-admin-ops-snapshot.json',
+    json,
+    byteLength,
+    truncated,
+    totalOrders,
+    paidOriginCount: netMetrics.paidOriginCount,
+    netPaidAmount: netMetrics.netPaidAmount,
+    anomalyStatus: anomaliesReport.status,
+  }
+}

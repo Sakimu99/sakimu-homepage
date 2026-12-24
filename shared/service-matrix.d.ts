@@ -66,3 +66,5 @@ export declare const DEFAULT_DELIVERY_TIMELINE_TIER_ID: DeliveryTimelineTierId
 export declare const DELIVERY_TIMELINE_TIERS: readonly DeliveryTimelineTierSummary[]
 
 export declare function buildDeliveryTimelinePreview(tierId?: string | null): DeliveryTimelinePreview
+export declare function resolveDeliveryTimelineTierForProjectType(projectType?: string | null): DeliveryTimelineTierId
+export declare function buildTimelineContactHref(tierId?: string | null): string

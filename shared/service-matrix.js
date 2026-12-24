@@ -1,6 +1,8 @@
 /**
  * /services 交付能力与 SLA 承诺矩阵纯逻辑（零外部依赖，供 React UI 与 Node 单测共用）。
  */
+import { buildBriefDeepLink } from './brief.js'
+
 export const MAX_MATRIX_QUERY_CHARS = 80
 
 export const SERVICE_DELIVERABLE_CATEGORIES = Object.freeze([
@@ -322,4 +324,66 @@ export function buildDeliveryTimelinePreview(tierId) {
     isFallback: !matched,
     stages,
   }
+}
+
+const TIMELINE_BRIEF_PRESETS = Object.freeze({
+  'web-fullstack': Object.freeze({
+    projectType: '网站 / 官网',
+    scale: '标准业务版',
+    timeline: '越快越好 (2 周内)',
+    budget: '¥5,000 ~ ¥1万',
+  }),
+  miniapp: Object.freeze({
+    projectType: '小程序',
+    scale: '标准业务版',
+    timeline: '常规排期 (3~6 周)',
+    budget: '¥1万 ~ ¥3万',
+  }),
+  'ai-agent': Object.freeze({
+    projectType: 'AI 应用',
+    scale: '标准业务版',
+    timeline: '常规排期 (3~6 周)',
+    budget: '¥1万 ~ ¥3万',
+  }),
+  'admin-ops': Object.freeze({
+    projectType: '管理系统',
+    scale: '企业定制 / 多端集成',
+    timeline: '常规排期 (3~6 周)',
+    budget: '¥1万 ~ ¥3万',
+  }),
+})
+
+const PROJECT_TYPE_TO_TIMELINE_TIER = Object.freeze({
+  '网站 / 官网': 'web-fullstack',
+  小程序: 'miniapp',
+  'AI 应用': 'ai-agent',
+  管理系统: 'admin-ops',
+  '移动 App': 'admin-ops',
+})
+
+/**
+ * 将 /contact 需求简报项目类型映射为最匹配的 4 阶段交付时间线档位（未知类型安全回退默认档位）。
+ */
+export function resolveDeliveryTimelineTierForProjectType(projectType) {
+  const key = typeof projectType === 'string' ? projectType.trim() : ''
+  if (Object.prototype.hasOwnProperty.call(PROJECT_TYPE_TO_TIMELINE_TIER, key)) {
+    return PROJECT_TYPE_TO_TIMELINE_TIER[key]
+  }
+  return DEFAULT_DELIVERY_TIMELINE_TIER_ID
+}
+
+/**
+ * 构建 /services 交付里程碑时间线 -> /contact 需求确认单白名单深链（纯相对路径，未知档位安全回退默认档位）。
+ */
+export function buildTimelineContactHref(tierId) {
+  const preview = buildDeliveryTimelinePreview(tierId)
+  const preset = TIMELINE_BRIEF_PRESETS[preview.tierId] || TIMELINE_BRIEF_PRESETS[DEFAULT_DELIVERY_TIMELINE_TIER_ID]
+  return buildBriefDeepLink({
+    projectType: preset.projectType,
+    scale: preset.scale,
+    timeline: preset.timeline,
+    budget: preset.budget,
+    goal: `按「${preview.tierName}」4 阶段交付节奏（共 ${preview.totalDays} 个工作日）推进评估与落地`,
+    reference: `交付时间线 · ${preview.tierName}（${preview.totalDays} 工作日）`,
+  })
 }

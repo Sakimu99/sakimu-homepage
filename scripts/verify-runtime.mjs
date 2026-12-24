@@ -458,6 +458,26 @@ async function runWithNodePlaywright(chromium, origin) {
       console.log('  ✓ e2e     /services comparison -> estimator deep-link (0 API reqs)')
     }
 
+    // /services 4 阶段交付时间线 CTA -> /contact 预填简报 + 实时 4 阶段交付节点预览（0 额外业务 API 请求）
+    await e2ePage.goto(`${origin}/services`, { waitUntil: 'networkidle' })
+    await e2ePage.click('[data-timeline-tier="ai-agent"]')
+    let tlContactApiHits = 0
+    const onTlContactReq = (req) => {
+      if (req.url().includes('/api/') && !req.url().includes('/api/deposit/config')) tlContactApiHits += 1
+    }
+    e2ePage.on('request', onTlContactReq)
+    await e2ePage.click('[data-timeline-to-contact="ai-agent"]')
+    await e2ePage.waitForURL(/\/contact\?brief_type=.*#brief-builder/, { timeout: 5000 })
+    await e2ePage.locator('[data-brief-prefilled]').waitFor({ timeout: 5000 })
+    const contactTlTier = await e2ePage.locator('[data-contact-timeline-preview]').getAttribute('data-contact-timeline-preview')
+    const contactTlStages = await e2ePage.locator('[data-contact-timeline-stage]').count()
+    e2ePage.off('request', onTlContactReq)
+    if (tlContactApiHits !== 0 || contactTlTier !== 'ai-agent' || contactTlStages !== 4) {
+      failures.push(`e2e: /services timeline -> /contact preview failed (apiHits=${tlContactApiHits}, tier=${contactTlTier}, stages=${contactTlStages})`)
+    } else {
+      console.log('  ✓ e2e     /services timeline CTA -> /contact 4-stage preview (0 API reqs)')
+    }
+
     // /cases 详情抽屉 -> /contact 白名单预填简报（0 额外业务 API 请求）
     await e2ePage.goto(`${origin}/cases`, { waitUntil: 'networkidle' })
     let caseDeepApiHits = 0
@@ -723,6 +743,8 @@ async function runWithNodePlaywright(chromium, origin) {
     await e2ePage.click('[data-admin-digest-copy]')
     await e2ePage.locator('[data-admin-digest-copy]', { hasText: '已复制周报' }).waitFor({ timeout: 5000 })
     await e2ePage.locator('[role="status"]', { hasText: '已复制脱敏经营周报 Markdown' }).waitFor({ timeout: 5000 })
+    await e2ePage.click('[data-admin-snapshot-export]')
+    await e2ePage.locator('[role="status"]', { hasText: '已导出零 PII 经营快照 JSON（sakimu-admin-ops-snapshot.json' }).waitFor({ timeout: 5000 })
     await e2ePage.click('[data-admin-export-filtered-csv]')
     await e2ePage.locator('[role="status"]', { hasText: '已导出当前筛选 CSV（1 条' }).waitFor({ timeout: 5000 })
     await e2ePage.click('[data-compare-days="30"]')
@@ -1070,6 +1092,22 @@ with sync_playwright() as p:
     else:
         print("  ✓ e2e     /services comparison -> estimator deep-link (0 API reqs)")
 
+    e2e_page.goto(f"{origin}/services", wait_until="networkidle")
+    e2e_page.click('[data-timeline-tier="ai-agent"]')
+    tl_contact_hits = []
+    on_tl_req = lambda req: tl_contact_hits.append(req.url) if ("/api/" in req.url and "/api/deposit/config" not in req.url) else None
+    e2e_page.on("request", on_tl_req)
+    e2e_page.click('[data-timeline-to-contact="ai-agent"]')
+    e2e_page.wait_for_url("**/contact?brief_type=*#brief-builder", timeout=5000)
+    e2e_page.locator('[data-brief-prefilled]').wait_for(timeout=5000)
+    c_tl_tier = e2e_page.locator('[data-contact-timeline-preview]').get_attribute("data-contact-timeline-preview")
+    c_tl_stages = e2e_page.locator('[data-contact-timeline-stage]').count()
+    e2e_page.remove_listener("request", on_tl_req)
+    if tl_contact_hits or c_tl_tier != "ai-agent" or c_tl_stages != 4:
+        failures.append(f"e2e: /services timeline -> /contact preview failed (apiHits={len(tl_contact_hits)}, tier={c_tl_tier}, stages={c_tl_stages})")
+    else:
+        print("  ✓ e2e     /services timeline CTA -> /contact 4-stage preview (0 API reqs)")
+
     e2e_page.goto(f"{origin}/cases", wait_until="networkidle")
     case_deep_hits = []
     on_case_deep_req = lambda req: case_deep_hits.append(req.url) if ("/api/" in req.url and "/api/deposit/config" not in req.url) else None
@@ -1260,6 +1298,8 @@ with sync_playwright() as p:
     e2e_page.click('[data-admin-digest-copy]')
     e2e_page.locator('[data-admin-digest-copy]', has_text="已复制周报").wait_for(timeout=5000)
     e2e_page.locator('[role="status"]', has_text="已复制脱敏经营周报 Markdown").wait_for(timeout=5000)
+    e2e_page.click('[data-admin-snapshot-export]')
+    e2e_page.locator('[role="status"]', has_text="已导出零 PII 经营快照 JSON（sakimu-admin-ops-snapshot.json").wait_for(timeout=5000)
     e2e_page.click('[data-admin-export-filtered-csv]')
     e2e_page.locator('[role="status"]', has_text="已导出当前筛选 CSV（1 条").wait_for(timeout=5000)
     e2e_page.click('[data-compare-days="30"]')

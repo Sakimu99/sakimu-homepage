@@ -63,13 +63,16 @@ import {
   toggleCaseCompare,
 } from '../shared/case-compare.js'
 import {
+  ADMIN_OPS_SNAPSHOT_SCHEMA,
   CUSTOMER_COHORT_DEFS,
+  MAX_ADMIN_OPS_SNAPSHOT_BYTES,
   MAX_CSV_EXPORT_ROWS,
   MAX_EXECUTIVE_DIGEST_BYTES,
   ORDER_DAYPART_DEFS,
   ORDER_WEEKTYPE_DEFS,
   PAYMENT_CHANNEL_DEFS,
   buildAdminExecutiveDigestMarkdown,
+  buildAdminExecutiveSnapshotJson,
   buildFilteredOrdersCsv,
   buildOrdersCsv,
   computeConversionLatencyAndTierFunnel,
@@ -92,7 +95,9 @@ import {
   SERVICE_DELIVERABLE_CATEGORIES,
   SERVICE_DELIVERABLE_MATRIX,
   buildDeliveryTimelinePreview,
+  buildTimelineContactHref,
   filterServiceDeliverables,
+  resolveDeliveryTimelineTierForProjectType,
 } from '../shared/service-matrix.js'
 import {
   MAX_RECEIPT_FIELD_CHARS,
@@ -1919,5 +1924,108 @@ describe('case-study & admin order filter helpers', () => {
       assert.equal(fb.stages.length, 4)
       assert.equal(fb.stages.reduce((s, st) => s + st.durationDays, 0), fb.totalDays)
     }
+  })
+
+  it('builds unified PII-free Admin executive ops snapshot JSON (<= 64 KiB, all analytics modules, exact cents)', () => {
+    const emptySnap = buildAdminExecutiveSnapshotJson([], { nowMs: Date.parse('2026-12-25T10:00:00Z') })
+    assert.equal(emptySnap.schema, ADMIN_OPS_SNAPSHOT_SCHEMA)
+    assert.equal(emptySnap.totalOrders, 0)
+    assert.equal(emptySnap.netPaidAmount, '0.00')
+    assert.equal(emptySnap.anomalyStatus, 'healthy')
+    assert.equal(emptySnap.truncated, false)
+    assert.ok(emptySnap.byteLength <= MAX_ADMIN_OPS_SNAPSHOT_BYTES)
+    const emptyParsed = JSON.parse(emptySnap.json)
+    assert.equal(emptyParsed.schema, ADMIN_OPS_SNAPSHOT_SCHEMA)
+    assert.equal(emptyParsed.privacyPolicy, 'aggregated-metrics-only-zero-pii')
+
+    const orders = [
+      {
+        out_trade_no: 'SM_SNAP_01',
+        trade_no: '202612250001',
+        status: 'PAID',
+        amount: '30.50',
+        pay_method: 'page',
+        created_at: '2026-12-24T02:00:00.000Z',
+        paid_at: '2026-12-24T02:05:00.000Z',
+        buyer: { name: '绝密客户甲', contact: 'secret-vip@example.com', type: 'AI 应用', remark: '内部机密备注 13900139000' },
+      },
+      {
+        out_trade_no: 'SM_SNAP_02',
+        trade_no: '202612250002',
+        status: 'PARTIALLY_REFUNDED',
+        amount: '20.00',
+        refunded_amount: '5.50',
+        pay_method: 'wap',
+        created_at: '2026-12-25T12:00:00.000Z',
+        paid_at: '2026-12-25T12:15:00.000Z',
+        buyer: { name: '绝密客户甲', contact: 'secret-vip@example.com', type: 'AI 应用', remark: '二次复购' },
+      },
+      {
+        out_trade_no: 'SM_SNAP_03',
+        status: 'PENDING',
+        amount: '5.00',
+        pay_method: 'page',
+        created_at: '2026-12-25T13:00:00.000Z',
+        buyer: { name: '新客户乙', contact: '13800138999', type: '管理系统' },
+      },
+    ]
+
+    const snap = buildAdminExecutiveSnapshotJson(orders, {
+      nowMs: Date.parse('2026-12-25T14:00:00.000Z'),
+      windowLabel: '近 7 天',
+      statusLabel: '全部订单',
+    })
+    assert.equal(snap.schema, ADMIN_OPS_SNAPSHOT_SCHEMA)
+    assert.equal(snap.totalOrders, 3)
+    assert.equal(snap.paidOriginCount, 2)
+    assert.equal(snap.netPaidAmount, '45.00')
+    assert.ok(snap.byteLength <= MAX_ADMIN_OPS_SNAPSHOT_BYTES)
+
+    const doc = JSON.parse(snap.json)
+    assert.equal(doc.netMetrics.netPaidCents, 4500)
+    assert.equal(doc.channelSplit.totalNetPaidCents, 4500)
+    assert.equal(doc.customerCohorts.uniqueCustomers, 1)
+    assert.equal(doc.customerCohorts.repeatCustomers, 1)
+    assert.equal(doc.daypartCadence.validTimestampOrders, 3)
+    assert.equal(doc.agingAndWeekly.totalPending, 1)
+    assert.equal(doc.latencyAndFunnel.tiers.length, 2)
+
+    // Strict zero-PII check across entire serialized JSON snapshot
+    for (const secret of [
+      'SM_SNAP_01',
+      'SM_SNAP_02',
+      '202612250001',
+      '绝密客户甲',
+      '新客户乙',
+      'secret-vip@example.com',
+      '13900139000',
+      '13800138999',
+      '内部机密备注',
+    ]) {
+      assert.ok(!snap.json.includes(secret), `PII leaked into ops snapshot JSON: ${secret}`)
+    }
+  })
+
+  it('builds whitelisted /services timeline -> /contact brief deep links and maps project types to timeline tiers', () => {
+    const aiHref = buildTimelineContactHref('ai-agent')
+    assert.ok(aiHref.startsWith('/contact?brief_type='))
+    assert.ok(aiHref.endsWith('#brief-builder'))
+    const parsedAi = parseBriefDeepLink(aiHref.slice('/contact'.length, aiHref.indexOf('#')))
+    assert.equal(parsedAi.hasPreset, true)
+    assert.equal(parsedAi.projectType, 'AI 应用')
+    assert.ok(parsedAi.goal.includes('18 个工作日'))
+    assert.ok(parsedAi.reference.includes('AI 智能体实战版'))
+
+    // Unknown tier safely falls back to default tier
+    const fbHref = buildTimelineContactHref('unknown-tier')
+    const parsedFb = parseBriefDeepLink(fbHref.slice('/contact'.length, fbHref.indexOf('#')))
+    assert.equal(parsedFb.projectType, '网站 / 官网')
+    assert.ok(parsedFb.goal.includes('10 个工作日'))
+
+    assert.equal(resolveDeliveryTimelineTierForProjectType('网站 / 官网'), 'web-fullstack')
+    assert.equal(resolveDeliveryTimelineTierForProjectType('小程序'), 'miniapp')
+    assert.equal(resolveDeliveryTimelineTierForProjectType('AI 应用'), 'ai-agent')
+    assert.equal(resolveDeliveryTimelineTierForProjectType('管理系统'), 'admin-ops')
+    assert.equal(resolveDeliveryTimelineTierForProjectType('其他'), DEFAULT_DELIVERY_TIMELINE_TIER_ID)
   })
 })

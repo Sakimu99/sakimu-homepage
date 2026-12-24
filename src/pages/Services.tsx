@@ -8,6 +8,7 @@ import { COMPANY } from '@/data/legal'
 import { buildEstimatorDeepLink, formatServiceComparisonMarkdown } from '../../shared/estimator.js'
 import {
   buildDeliveryTimelinePreview,
+  buildTimelineContactHref,
   DEFAULT_DELIVERY_TIMELINE_TIER_ID,
   DELIVERY_TIMELINE_TIERS,
   filterServiceDeliverables,
@@ -444,6 +445,20 @@ export default function Services() {
               </li>
             ))}
           </ol>
+
+          <div className="no-print mt-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-dashed border-pink-200 bg-[#fffafc] px-4 py-3 text-xs">
+            <span className="text-[#6b6e9e]">
+              想按「<strong className="font-bold text-[#2e3060]">{deliveryTimeline.tierName}</strong>」的 4 阶段节奏排期？一键带入需求确认单即可免费评估。
+            </span>
+            <Link
+              to={buildTimelineContactHref(deliveryTimeline.tierId)}
+              data-timeline-to-contact={deliveryTimeline.tierId}
+              className="inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-[#f27dab] to-[#8b5fbf] px-4 py-2 text-xs font-bold text-white shadow-sm transition-opacity hover:opacity-95"
+            >
+              按此交付节奏发起评估
+              <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+            </Link>
+          </div>
         </div>
       </section>
 
