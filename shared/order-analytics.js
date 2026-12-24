@@ -194,3 +194,51 @@ export function computeProjectTypeBreakdown(orders = []) {
     items,
   }
 }
+
+/**
+ * 计算当前筛选结果相对全部已加载订单的笔数占比、实收占比（精确整数分）与可导出 CSV 行数。
+ */
+export function computeFilteredShareSummary(filteredOrders = [], allOrders = []) {
+  const filtered = Array.isArray(filteredOrders) ? filteredOrders.filter((o) => o && typeof o === 'object') : []
+  const all = Array.isArray(allOrders) ? allOrders.filter((o) => o && typeof o === 'object') : []
+
+  let filteredPaidCount = 0
+  let filteredPaidCents = 0
+  for (const order of filtered) {
+    if (PAID_REVENUE_STATUSES.has(order.status)) {
+      filteredPaidCount += 1
+      filteredPaidCents += toSafeAmountCents(order.amount)
+    }
+  }
+
+  let totalPaidCount = 0
+  let totalPaidCents = 0
+  for (const order of all) {
+    if (PAID_REVENUE_STATUSES.has(order.status)) {
+      totalPaidCount += 1
+      totalPaidCents += toSafeAmountCents(order.amount)
+    }
+  }
+
+  const filteredCount = filtered.length
+  const totalCount = all.length
+  const orderSharePct = totalCount > 0 ? Number(((filteredCount / totalCount) * 100).toFixed(1)) : 0
+  const revenueSharePct =
+    totalPaidCents > 0 ? Number(((filteredPaidCents / totalPaidCents) * 100).toFixed(1)) : 0
+  const exportableCsvRows = Math.min(filteredCount, MAX_CSV_EXPORT_ROWS)
+
+  return {
+    filteredCount,
+    totalCount,
+    orderSharePct,
+    filteredPaidCount,
+    totalPaidCount,
+    filteredPaidCents,
+    totalPaidCents,
+    filteredPaidAmount: (filteredPaidCents / 100).toFixed(2),
+    totalPaidAmount: (totalPaidCents / 100).toFixed(2),
+    revenueSharePct,
+    exportableCsvRows,
+    csvTruncated: filteredCount > MAX_CSV_EXPORT_ROWS,
+  }
+}

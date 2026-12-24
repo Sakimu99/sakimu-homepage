@@ -45,7 +45,10 @@ import {
   type AdminDateWindow,
   type AdminOrderSortKey,
 } from '../../shared/filters.js'
-import { computeProjectTypeBreakdown } from '../../shared/order-analytics.js'
+import {
+  computeFilteredShareSummary,
+  computeProjectTypeBreakdown,
+} from '../../shared/order-analytics.js'
 
 const TOKEN_KEY = 'sakimu.admin.token'
 
@@ -395,6 +398,10 @@ export default function Admin() {
   )
 
   const filteredSummary = useMemo(() => summarizeFilteredOrders(filteredOrders), [filteredOrders])
+  const filteredShare = useMemo(
+    () => computeFilteredShareSummary(filteredOrders, orders),
+    [filteredOrders, orders],
+  )
   const typeBreakdown = useMemo(() => computeProjectTypeBreakdown(filteredOrders), [filteredOrders])
 
   return (
@@ -643,6 +650,36 @@ export default function Admin() {
                     <div className="mt-1 text-lg font-black text-[#2e3060]">{item.value}</div>
                   </div>
                 ))}
+              </div>
+            )}
+
+            {orders.length > 0 && (
+              <div
+                role="status"
+                aria-live="polite"
+                data-admin-share-banner
+                className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-purple-100 bg-purple-50/50 px-4 py-2.5 text-xs text-[#4b4e9b]"
+              >
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+                  <span>
+                    筛选订单占比：
+                    <strong className="ml-1 font-bold text-[#2e3060]">
+                      {filteredShare.orderSharePct.toFixed(1)}%
+                    </strong>
+                    （{filteredShare.filteredCount}/{filteredShare.totalCount}）
+                  </span>
+                  <span>
+                    实收金额占比：
+                    <strong className="ml-1 font-bold text-[#e2548f]">
+                      {filteredShare.revenueSharePct.toFixed(1)}%
+                    </strong>
+                    （¥{filteredShare.filteredPaidAmount} / ¥{filteredShare.totalPaidAmount}）
+                  </span>
+                </div>
+                <span className="font-semibold text-[#6f48a3]">
+                  当前筛选 CSV 预览：将导出 {filteredShare.exportableCsvRows} 条
+                  {filteredShare.csvTruncated ? '（已按 500 条上限截断）' : ''}
+                </span>
               </div>
             )}
 

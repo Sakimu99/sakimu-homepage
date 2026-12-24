@@ -19,7 +19,26 @@ export interface ProjectTypeBreakdownSummary {
   items: ProjectTypeBreakdownItem[]
 }
 
+export interface FilteredShareSummary {
+  filteredCount: number
+  totalCount: number
+  orderSharePct: number
+  filteredPaidCount: number
+  totalPaidCount: number
+  filteredPaidCents: number
+  totalPaidCents: number
+  filteredPaidAmount: string
+  totalPaidAmount: string
+  revenueSharePct: number
+  exportableCsvRows: number
+  csvTruncated: boolean
+}
+
 export declare function sanitizeCsvCell(raw: unknown): string
 export declare function escapeCsvField(raw: unknown): string
 export declare function buildOrdersCsv(orders?: readonly unknown[], statusLabels?: Record<string, string>): string
 export declare function computeProjectTypeBreakdown(orders?: readonly unknown[]): ProjectTypeBreakdownSummary
+export declare function computeFilteredShareSummary(
+  filteredOrders?: readonly unknown[],
+  allOrders?: readonly unknown[],
+): FilteredShareSummary

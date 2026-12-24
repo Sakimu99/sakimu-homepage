@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { Link, useSearchParams } from 'react-router'
 import {
@@ -9,6 +9,7 @@ import {
   Copy,
   Flower2,
   Loader2,
+  Printer,
   ReceiptText,
   RefreshCw,
   Undo2,
@@ -16,6 +17,32 @@ import {
 } from 'lucide-react'
 import { fetchDepositOrder, isValidOrderNo, syncDepositOrder, type DepositOrder } from '@/lib/pay'
 import { usePageMeta } from '@/hooks/usePageMeta'
+import { formatDepositReceiptText } from '../../shared/receipt.js'
+
+async function copyReceiptFallback(text: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      await navigator.clipboard.writeText(text)
+      return true
+    }
+  } catch {
+    /* 降级到 textarea 复制 */
+  }
+  try {
+    const el = document.createElement('textarea')
+    el.value = text
+    el.setAttribute('readonly', '')
+    el.style.position = 'fixed'
+    el.style.opacity = '0'
+    document.body.appendChild(el)
+    el.select()
+    const ok = document.execCommand('copy')
+    el.remove()
+    return ok
+  } catch {
+    return false
+  }
+}
 
 const POLL_BASE_MS = 2500
 const POLL_MID_MS = 5000
@@ -63,8 +90,10 @@ export default function DepositResult() {
   const [pollingForOrderNo, setPollingForOrderNo] = useState('')
   const [reloadKey, setReloadKey] = useState(0)
   const [copied, setCopied] = useState(false)
+  const [receiptStatus, setReceiptStatus] = useState('')
   const mounted = useRef(true)
   const copyTimer = useRef<number | undefined>(undefined)
+  const receiptTimer = useRef<number | undefined>(undefined)
   const manualControllerRef = useRef<AbortController | null>(null)
   const manualSyncingRef = useRef(false)
 
@@ -73,6 +102,7 @@ export default function DepositResult() {
   const error = matched?.error ?? ''
   const loading = Boolean(outTradeNo) && !matched
   const polling = Boolean(outTradeNo) && pollingForOrderNo === outTradeNo
+  const receipt = useMemo(() => (order ? formatDepositReceiptText(order) : null), [order])
 
   useEffect(() => {
     mounted.current = true
@@ -80,6 +110,7 @@ export default function DepositResult() {
       mounted.current = false
       manualControllerRef.current?.abort()
       if (copyTimer.current) window.clearTimeout(copyTimer.current)
+      if (receiptTimer.current) window.clearTimeout(receiptTimer.current)
     }
   }, [])
 
@@ -198,6 +229,23 @@ export default function DepositResult() {
     }
   }
 
+  async function handleCopyReceipt() {
+    if (!receipt) return
+    const ok = await copyReceiptFallback(receipt.receiptText)
+    if (!mounted.current) return
+    setReceiptStatus(ok ? '已复制完整定金电子凭据，可直接发送给客服留档' : '无法自动复制，请手动截图或打印凭据')
+    if (receiptTimer.current) window.clearTimeout(receiptTimer.current)
+    receiptTimer.current = window.setTimeout(() => {
+      if (mounted.current) setReceiptStatus('')
+    }, 2400)
+  }
+
+  function handlePrintReceipt() {
+    if (typeof window !== 'undefined' && typeof window.print === 'function') {
+      window.print()
+    }
+  }
+
   const status = order?.status
   const isPaid = status === 'PAID' || status === 'PARTIALLY_REFUNDED'
   const isRefunded = status === 'REFUNDED'
@@ -212,7 +260,7 @@ export default function DepositResult() {
       <div className="relative mx-auto max-w-2xl px-4 py-16">
         <Link
           to="/"
-          className="inline-flex items-center gap-2 text-sm font-semibold text-[#4b4e9b] transition-colors hover:text-[#e2548f]"
+          className="no-print inline-flex items-center gap-2 text-sm font-semibold text-[#4b4e9b] transition-colors hover:text-[#e2548f]"
         >
           <ArrowLeft className="h-4 w-4" />
           返回首页
@@ -353,7 +401,48 @@ export default function DepositResult() {
               </dl>
             )}
 
-            <div className="mt-8 flex flex-col gap-3 sm:flex-row">
+            {receipt && (
+              <div
+                data-receipt-actions
+                className="no-print mt-4 rounded-2xl border border-pink-100 bg-[#fffafc] p-4"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-[#4b4e9b]">电子凭据留档（纯本地生成）</span>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      data-receipt-copy
+                      onClick={() => void handleCopyReceipt()}
+                      className="inline-flex items-center gap-1.5 rounded-full border border-[#f2c4d8] bg-white px-3.5 py-1.5 text-xs font-bold text-[#e2548f] transition-colors hover:bg-pink-50"
+                    >
+                      <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                      复制订单凭据
+                    </button>
+                    <button
+                      type="button"
+                      data-receipt-print
+                      onClick={handlePrintReceipt}
+                      className="inline-flex items-center gap-1.5 rounded-full border border-[#e8dff0] bg-white px-3.5 py-1.5 text-xs font-bold text-[#4b4e9b] transition-colors hover:border-[#8b5fbf]"
+                    >
+                      <Printer className="h-3.5 w-3.5" aria-hidden="true" />
+                      打印凭据
+                    </button>
+                  </div>
+                </div>
+                {receiptStatus && (
+                  <p
+                    role="status"
+                    aria-live="polite"
+                    data-receipt-status
+                    className="mt-2.5 rounded-xl bg-emerald-50 px-3 py-1.5 text-xs font-medium text-emerald-700"
+                  >
+                    {receiptStatus}
+                  </p>
+                )}
+              </div>
+            )}
+
+            <div className="no-print mt-8 flex flex-col gap-3 sm:flex-row">
               {isPending && (
                 <button
                   type="button"

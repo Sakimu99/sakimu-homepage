@@ -427,6 +427,31 @@ async function runWithNodePlaywright(chromium, origin) {
     } else {
       await e2ePage.locator(`text=${createdOrderNo}`).first().waitFor({ timeout: 5000 })
       console.log(`  ✓ e2e     checkout -> /pay (${createdOrderNo})`)
+
+      // /deposit/result?out_trade_no=... 电子凭据复制（零额外 API 请求）与 @media print 隐藏按钮验证
+      await e2ePage.goto(`${origin}/deposit/result?out_trade_no=${encodeURIComponent(createdOrderNo)}`, { waitUntil: 'networkidle' })
+      await e2ePage.locator('[data-receipt-copy]').waitFor({ timeout: 5000 })
+      let receiptApiHits = 0
+      const onReceiptReq = (req) => {
+        if (req.url().includes('/api/')) receiptApiHits += 1
+      }
+      e2ePage.on('request', onReceiptReq)
+      await e2ePage.click('[data-receipt-copy]')
+      const receiptStatusText = (await e2ePage.locator('[data-receipt-status]').textContent()) || ''
+      e2ePage.off('request', onReceiptReq)
+      await e2ePage.emulateMedia({ media: 'print' })
+      const receiptActionsPrintDisplay = await e2ePage.evaluate(() => {
+        const el = document.querySelector('[data-receipt-actions]')
+        return el ? getComputedStyle(el).display : 'missing'
+      })
+      await e2ePage.emulateMedia({ media: 'screen' })
+      if (receiptApiHits !== 0 || !receiptStatusText.includes('已复制') || receiptActionsPrintDisplay !== 'none') {
+        failures.push(
+          `e2e: /deposit/result receipt copy/print failed (apiHits=${receiptApiHits}, status=${receiptStatusText}, printDisplay=${receiptActionsPrintDisplay})`,
+        )
+      } else {
+        console.log('  ✓ e2e     /deposit/result receipt copy + @media print hide (0 API reqs)')
+      }
     }
 
     await e2ePage.goto(`${origin}/deposit/admin`, { waitUntil: 'networkidle' })
@@ -456,6 +481,10 @@ async function runWithNodePlaywright(chromium, origin) {
     const breakdownText = (await e2ePage.locator('[data-admin-type-breakdown]').textContent()) || ''
     if (!breakdownText.includes('管理系统') || !breakdownText.includes('订单 1')) {
       failures.push(`e2e: admin project-type breakdown card missing or stale: ${breakdownText}`)
+    }
+    const shareBannerText = (await e2ePage.locator('[data-admin-share-banner]').textContent()) || ''
+    if (!shareBannerText.includes('100.0%') || !shareBannerText.includes('将导出 1 条')) {
+      failures.push(`e2e: admin filtered-share banner invalid: ${shareBannerText}`)
     }
     const [csvResp] = await Promise.all([
       e2ePage.waitForResponse((r) => r.url().includes('/api/admin/orders/export') && r.request().method() === 'GET'),
@@ -781,6 +810,21 @@ with sync_playwright() as p:
     else:
         e2e_page.locator(f"text={created_no}").first.wait_for(timeout=5000)
         print(f"  ✓ e2e     checkout -> /pay ({created_no})")
+        e2e_page.goto(f"{origin}/deposit/result?out_trade_no={created_no}", wait_until="networkidle")
+        e2e_page.locator("[data-receipt-copy]").wait_for(timeout=5000)
+        receipt_api_hits = []
+        on_rec_req = lambda req: receipt_api_hits.append(req.url) if "/api/" in req.url else None
+        e2e_page.on("request", on_rec_req)
+        e2e_page.click("[data-receipt-copy]")
+        rec_status = e2e_page.locator("[data-receipt-status]").text_content() or ""
+        e2e_page.remove_listener("request", on_rec_req)
+        e2e_page.emulate_media(media="print")
+        rec_print_disp = e2e_page.evaluate("() => { const el = document.querySelector('[data-receipt-actions]'); return el ? getComputedStyle(el).display : 'missing'; }")
+        e2e_page.emulate_media(media="screen")
+        if receipt_api_hits or "已复制" not in rec_status or rec_print_disp != "none":
+            failures.append(f"e2e: /deposit/result receipt copy/print failed (apiHits={len(receipt_api_hits)}, status={rec_status}, printDisplay={rec_print_disp})")
+        else:
+            print("  ✓ e2e     /deposit/result receipt copy + @media print hide (0 API reqs)")
 
     e2e_page.goto(f"{origin}/deposit/admin", wait_until="networkidle")
     e2e_page.click('form button[type="submit"]')
@@ -806,6 +850,9 @@ with sync_playwright() as p:
     brk_txt = e2e_page.locator('[data-admin-type-breakdown]').text_content() or ""
     if "管理系统" not in brk_txt or "订单 1" not in brk_txt:
         failures.append(f"e2e: admin project-type breakdown card missing or stale: {brk_txt}")
+    share_txt = e2e_page.locator('[data-admin-share-banner]').text_content() or ""
+    if "100.0%" not in share_txt or "将导出 1 条" not in share_txt:
+        failures.append(f"e2e: admin filtered-share banner invalid: {share_txt}")
     with e2e_page.expect_response(lambda r: "/api/admin/orders/export" in r.url and r.request.method == "GET") as resp_info:
         e2e_page.locator('button:has-text("导出 CSV")').click()
     csv_resp = resp_info.value

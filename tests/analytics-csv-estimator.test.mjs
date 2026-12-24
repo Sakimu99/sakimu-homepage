@@ -32,11 +32,18 @@ import {
 import {
   MAX_CSV_EXPORT_ROWS,
   buildOrdersCsv,
+  computeFilteredShareSummary,
   computeProjectTypeBreakdown,
   enrichAdminStats,
   escapeCsvField,
   sanitizeCsvCell,
 } from '../shared/order-analytics.js'
+import {
+  MAX_RECEIPT_FIELD_CHARS,
+  formatDepositReceiptText,
+  formatReceiptAmountYuan,
+  sanitizeReceiptField,
+} from '../shared/receipt.js'
 import { PROJECT_TYPES, STATUS_LABEL } from '../shared/service.js'
 
 describe('order analytics & CSV formula-injection defense', () => {
@@ -456,5 +463,80 @@ describe('case-study & admin order filter helpers', () => {
     assert.equal(breakdown.items[1].revenueSharePct, 2)
     assert.equal(breakdown.items[2].paidCents, 0)
     assert.equal(breakdown.items[2].conversionPct, 0)
+  })
+
+  it('formats sanitized deposit receipts with integer-cent precision and Shanghai timestamps', () => {
+    const receipt = formatDepositReceiptText({
+      out_trade_no: 'SM202612240099',
+      status: 'PAID',
+      status_label: '已支付',
+      subject: '咲梦工作室定金\x00\n项目锁定',
+      amount: '5.5',
+      refunded_amount: '0.20',
+      trade_no: '202612242200149999',
+      created_at: '2026-12-24T04:30:00.000Z',
+      paid_at: '2026-12-24T04:31:15.000Z',
+      buyer: {
+        type: 'AI 应用',
+        remark: '内部知识库\r\n与\x07监控面板',
+      },
+    })
+
+    assert.equal(receipt.amountCents, 550)
+    assert.equal(receipt.amountYuan, '5.50')
+    assert.equal(receipt.refundedCents, 20)
+    assert.equal(receipt.refundedYuan, '0.20')
+    assert.ok(receipt.receiptText.includes('商户订单号：SM202612240099'))
+    assert.ok(receipt.receiptText.includes('定金金额：¥5.50 CNY'))
+    assert.ok(receipt.receiptText.includes('已退金额：¥0.20 CNY'))
+    assert.ok(receipt.receiptText.includes('项目类型：AI 应用'))
+    assert.ok(receipt.receiptText.includes('需求备注：内部知识库 与监控面板'))
+    assert.ok(receipt.receiptText.includes('2026-12-24 12:30:00 (UTC+8)'))
+    assert.ok(receipt.receiptText.includes('2026-12-24 12:31:15 (UTC+8)'))
+    assert.equal(formatReceiptAmountYuan('-12'), '0.00')
+    assert.equal(formatReceiptAmountYuan('bad'), '0.00')
+    assert.equal(sanitizeReceiptField('x'.repeat(MAX_RECEIPT_FIELD_CHARS + 50)).length, MAX_RECEIPT_FIELD_CHARS)
+  })
+
+  it('computes filtered order/revenue share summary with integer cents, zero-denominator safety, and CSV cap', () => {
+    const empty = computeFilteredShareSummary([], [])
+    assert.deepEqual(empty, {
+      filteredCount: 0,
+      totalCount: 0,
+      orderSharePct: 0,
+      filteredPaidCount: 0,
+      totalPaidCount: 0,
+      filteredPaidCents: 0,
+      totalPaidCents: 0,
+      filteredPaidAmount: '0.00',
+      totalPaidAmount: '0.00',
+      revenueSharePct: 0,
+      exportableCsvRows: 0,
+      csvTruncated: false,
+    })
+
+    const allOrders = [
+      { status: 'PAID', amount: '0.10' },
+      { status: 'PARTIALLY_REFUNDED', amount: '0.20' },
+      { status: 'PAID', amount: '0.70' },
+      { status: 'PENDING', amount: '5.00' },
+    ]
+    const filtered = [allOrders[0], allOrders[1], allOrders[3]]
+    const share = computeFilteredShareSummary(filtered, allOrders)
+    assert.equal(share.filteredCount, 3)
+    assert.equal(share.totalCount, 4)
+    assert.equal(share.orderSharePct, 75)
+    assert.equal(share.filteredPaidCents, 30)
+    assert.equal(share.totalPaidCents, 100)
+    assert.equal(share.filteredPaidAmount, '0.30')
+    assert.equal(share.totalPaidAmount, '1.00')
+    assert.equal(share.revenueSharePct, 30)
+    assert.equal(share.exportableCsvRows, 3)
+    assert.equal(share.csvTruncated, false)
+
+    const large = Array.from({ length: MAX_CSV_EXPORT_ROWS + 12 }, () => ({ status: 'PENDING', amount: '5.00' }))
+    const capped = computeFilteredShareSummary(large, large)
+    assert.equal(capped.exportableCsvRows, MAX_CSV_EXPORT_ROWS)
+    assert.equal(capped.csvTruncated, true)
   })
 })

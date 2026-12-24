@@ -156,3 +156,16 @@
   }
   .reveal { opacity: 1; transform: none; transition: none; }
 }
+
+@media print {
+  body {
+    background: #fff !important;
+    color: #000 !important;
+  }
+  .skip-link,
+  .animate-blob,
+  .petal,
+  .no-print {
+    display: none !important;
+  }
+}
