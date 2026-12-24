@@ -298,6 +298,30 @@ async function runWithNodePlaywright(chromium, origin) {
     )
     if (!focusedSkip) failures.push('e2e: Tab did not focus skip-link on /')
 
+    // 交互式估算器：选择类型/模块/加急 -> 零网络请求 -> 带入下方定金咨询表单
+    let estimatorNetHits = 0
+    const onEstimatorReq = () => {
+      estimatorNetHits += 1
+    }
+    e2ePage.on('request', onEstimatorReq)
+    const beforeBudget = (await e2ePage.locator('[data-estimator-budget]').textContent())?.trim() || ''
+    await e2ePage.click('[data-estimator-type="admin-ops"]')
+    await e2ePage.click('[data-estimator-module="payment"]')
+    await e2ePage.click('[data-estimator-module="ops-deploy"]')
+    await e2ePage.click('[data-estimator-urgency="fast"]')
+    const afterBudget = (await e2ePage.locator('[data-estimator-budget]').textContent())?.trim() || ''
+    await e2ePage.click('[data-estimator-apply]')
+    e2ePage.off('request', onEstimatorReq)
+    const prefilledType = await e2ePage.locator('#deposit-type').inputValue()
+    const prefilledRemark = await e2ePage.locator('#deposit-remark').inputValue()
+    if (estimatorNetHits !== 0 || beforeBudget === afterBudget || prefilledType !== '管理系统' || !prefilledRemark.startsWith('[估算]')) {
+      failures.push(
+        `e2e: estimator apply failed (net=${estimatorNetHits}, before=${beforeBudget}, after=${afterBudget}, type=${prefilledType}, remark=${prefilledRemark})`,
+      )
+    } else {
+      console.log(`  ✓ e2e     scope estimator -> deposit form (${prefilledType}, ${afterBudget}, 0 net reqs)`)
+    }
+
     await e2ePage.fill('#deposit-name', 'E2E 验收客户')
     await e2ePage.fill('#deposit-contact', '13800009999')
     await e2ePage.click('button[aria-label="同意预定须知"]')
@@ -331,6 +355,19 @@ async function runWithNodePlaywright(chromium, origin) {
     await e2ePage.fill('#admin-token', ADMIN_TOKEN)
     await e2ePage.click('form button[type="submit"]')
     await e2ePage.locator(`text=${createdOrderNo}`).first().waitFor({ timeout: 5000 })
+    const kpiText = (await e2ePage.locator('[aria-label="订单转化概览"]').textContent()) || ''
+    if (!kpiText.includes('支付转化率') || !kpiText.includes('已收定金 (CNY)')) {
+      failures.push(`e2e: admin conversion KPI cards missing: ${kpiText}`)
+    }
+    const [csvResp] = await Promise.all([
+      e2ePage.waitForResponse((r) => r.url().includes('/api/admin/orders/export') && r.request().method() === 'GET'),
+      e2ePage.locator('button:has-text("导出 CSV")').click(),
+    ])
+    const csvRespHdrs = csvResp.headers()
+    if (csvResp.status() !== 200 || !(csvRespHdrs['content-type'] || '').includes('text/csv') || csvRespHdrs['cache-control'] !== 'no-store') {
+      failures.push(`e2e: admin CSV export response invalid: status=${csvResp.status()} headers=${JSON.stringify(csvRespHdrs)}`)
+    }
+    await e2ePage.locator('[role="status"]', { hasText: '已导出订单 CSV' }).waitFor({ timeout: 5000 })
     await e2ePage.selectOption('select[aria-label="按订单状态筛选"]', 'PAID')
     await e2ePage.locator('text=还没有订单').waitFor({ timeout: 5000 })
     await e2ePage.selectOption('select[aria-label="按订单状态筛选"]', '')
@@ -359,6 +396,15 @@ async function runWithNodePlaywright(chromium, origin) {
     mobPage.on('pageerror', (e) => mobPageErrs.push(String(e)))
 
     await mobPage.goto(`${origin}/`, { waitUntil: 'networkidle' })
+    await mobPage.click('[data-estimator-type="ai-agent"]')
+    await mobPage.click('[data-estimator-module="ai-rag"]')
+    await mobPage.click('[data-estimator-apply]')
+    const mobType = await mobPage.locator('#deposit-type').inputValue()
+    const mobRemark = await mobPage.locator('#deposit-remark').inputValue()
+    const mobEstOvf = await mobPage.evaluate(() => Math.max(0, document.documentElement.scrollWidth - window.innerWidth))
+    if (mobType !== 'AI 应用' || !mobRemark.startsWith('[估算]') || mobEstOvf > 0) {
+      failures.push(`e2e mobile estimator failed: type=${mobType} remark=${mobRemark} ovf=${mobEstOvf}`)
+    }
     await mobPage.fill('#deposit-name', '移动客户')
     await mobPage.fill('#deposit-contact', '13900008888')
     await mobPage.click('button[aria-label="同意预定须知"]')
@@ -520,6 +566,24 @@ with sync_playwright() as p:
     if not e2e_page.evaluate('''() => Boolean(document.activeElement?.matches?.('a.skip-link[href="#main-content"]'))'''):
         failures.append("e2e: Tab did not focus skip-link on /")
 
+    est_net_hits = []
+    on_est_req = lambda req: est_net_hits.append(req.url)
+    e2e_page.on("request", on_est_req)
+    before_budget = (e2e_page.locator('[data-estimator-budget]').text_content() or "").strip()
+    e2e_page.click('[data-estimator-type="admin-ops"]')
+    e2e_page.click('[data-estimator-module="payment"]')
+    e2e_page.click('[data-estimator-module="ops-deploy"]')
+    e2e_page.click('[data-estimator-urgency="fast"]')
+    after_budget = (e2e_page.locator('[data-estimator-budget]').text_content() or "").strip()
+    e2e_page.click('[data-estimator-apply]')
+    e2e_page.remove_listener("request", on_est_req)
+    pre_type = e2e_page.locator('#deposit-type').input_value()
+    pre_remark = e2e_page.locator('#deposit-remark').input_value()
+    if est_net_hits or before_budget == after_budget or pre_type != "管理系统" or not pre_remark.startswith("[估算]"):
+        failures.append(f"e2e: estimator apply failed (net={len(est_net_hits)}, before={before_budget}, after={after_budget}, type={pre_type}, remark={pre_remark})")
+    else:
+        print(f"  ✓ e2e     scope estimator -> deposit form ({pre_type}, {after_budget}, 0 net reqs)")
+
     e2e_page.fill("#deposit-name", "E2E 验收客户")
     e2e_page.fill("#deposit-contact", "13800009999")
     e2e_page.click('button[aria-label="同意预定须知"]')
@@ -551,6 +615,16 @@ with sync_playwright() as p:
     e2e_page.fill("#admin-token", admin_token)
     e2e_page.click('form button[type="submit"]')
     e2e_page.locator(f"text={created_no}").first.wait_for(timeout=5000)
+    kpi_txt = e2e_page.locator('[aria-label="订单转化概览"]').text_content() or ""
+    if "支付转化率" not in kpi_txt or "已收定金 (CNY)" not in kpi_txt:
+        failures.append(f"e2e: admin conversion KPI cards missing: {kpi_txt}")
+    with e2e_page.expect_response(lambda r: "/api/admin/orders/export" in r.url and r.request.method == "GET") as resp_info:
+        e2e_page.locator('button:has-text("导出 CSV")').click()
+    csv_resp = resp_info.value
+    csv_hdrs = csv_resp.headers
+    if csv_resp.status != 200 or "text/csv" not in csv_hdrs.get("content-type", "") or csv_hdrs.get("cache-control") != "no-store":
+        failures.append(f"e2e: admin CSV export response invalid: status={csv_resp.status} headers={csv_hdrs}")
+    e2e_page.locator('[role="status"]', has_text="已导出订单 CSV").wait_for(timeout=5000)
     e2e_page.select_option('select[aria-label="按订单状态筛选"]', "PAID")
     e2e_page.locator("text=还没有订单").wait_for(timeout=5000)
     e2e_page.select_option('select[aria-label="按订单状态筛选"]', "")
@@ -574,6 +648,14 @@ with sync_playwright() as p:
     mob_page.add_init_script("window.__cspViolations=[];document.addEventListener('securitypolicyviolation',e=>window.__cspViolations.push({d:e.violatedDirective,b:e.blockedURI}));")
     mob_page.on("pageerror", lambda e: mob_errs.append(str(e)))
     mob_page.goto(f"{origin}/", wait_until="networkidle")
+    mob_page.click('[data-estimator-type="ai-agent"]')
+    mob_page.click('[data-estimator-module="ai-rag"]')
+    mob_page.click('[data-estimator-apply]')
+    mob_type = mob_page.locator("#deposit-type").input_value()
+    mob_remark = mob_page.locator("#deposit-remark").input_value()
+    mob_est_ovf = mob_page.evaluate("() => Math.max(0, document.documentElement.scrollWidth - window.innerWidth)")
+    if mob_type != "AI 应用" or not mob_remark.startswith("[估算]") or mob_est_ovf > 0:
+        failures.append(f"e2e mobile estimator failed: type={mob_type} remark={mob_remark} ovf={mob_est_ovf}")
     mob_page.fill("#deposit-name", "移动客户")
     mob_page.fill("#deposit-contact", "13900008888")
     mob_page.click('button[aria-label="同意预定须知"]')

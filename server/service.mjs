@@ -23,4 +23,5 @@ export const refundOrder = service.refundOrder
 export const queryRefund = service.queryRefund
 export const billDownloadUrl = service.billDownloadUrl
 export const adminOrders = service.adminOrders
+export const exportAdminOrdersCsv = service.exportAdminOrdersCsv
 export const requireAdmin = service.requireAdmin

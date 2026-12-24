@@ -14,6 +14,7 @@ import * as defaultService from './service.mjs'
 import { parseNotifyBody } from '../shared/alipay-core.js'
 import {
   API_SECURITY_HEADERS,
+  MAX_ADMIN_LIMIT,
   MAX_JSON_BYTES,
   MAX_NOTIFY_BYTES,
   PAGE_SECURITY_HEADERS,
@@ -289,6 +290,21 @@ export function createApp({
         const status = typeof req.query.status === 'string' && req.query.status ? req.query.status : undefined
         const limit = parseAdminLimit(typeof req.query.limit === 'string' ? req.query.limit : undefined)
         res.json({ ok: true, ...(await service.adminOrders({ status, limit })) })
+      }),
+    )
+    .all(methodNotAllowed('GET'))
+
+  app
+    .route('/api/admin/orders/export')
+    .get(
+      asyncRoute(async (req, res) => {
+        const status = typeof req.query.status === 'string' && req.query.status ? req.query.status : undefined
+        const hasLimit = typeof req.query.limit === 'string' && req.query.limit !== ''
+        const limit = hasLimit ? parseAdminLimit(req.query.limit) : MAX_ADMIN_LIMIT
+        const { csv, filename } = await service.exportAdminOrdersCsv({ status, limit })
+        res.setHeader('content-type', 'text/csv; charset=utf-8')
+        res.setHeader('content-disposition', `attachment; filename="${filename}"`)
+        res.status(200).send(csv)
       }),
     )
     .all(methodNotAllowed('GET'))

@@ -123,6 +123,7 @@ describe('Node server/index.mjs security & edge parity', () => {
       ['/api/alipay/notify', 'GET', {}, 'POST'],
       ['/api/alipay/return', 'POST', {}, 'GET'],
       ['/api/admin/orders', 'POST', adminHeaders, 'GET'],
+      ['/api/admin/orders/export', 'POST', adminHeaders, 'GET'],
       ['/api/admin/orders/SM20260101000000ABCD/sync', 'GET', adminHeaders, 'POST'],
       ['/api/admin/orders/SM20260101000000ABCD/close', 'GET', adminHeaders, 'POST'],
       ['/api/admin/orders/SM20260101000000ABCD/refund', 'GET', adminHeaders, 'POST'],
@@ -197,7 +198,24 @@ describe('Node server/index.mjs security & edge parity', () => {
       const res = await fetch(`${baseUrl}/api/admin/orders?${query}`, { headers: adminHeaders })
       assert.equal(res.status, 400, `/api/admin/orders?${query} should be 400`)
       assertApiSecurityHeaders(res)
+
+      const csvErr = await fetch(`${baseUrl}/api/admin/orders/export?${query}`, { headers: adminHeaders })
+      assert.equal(csvErr.status, 400, `/api/admin/orders/export?${query} should be 400`)
+      assertApiSecurityHeaders(csvErr)
     }
+
+    const unauthExport = await fetch(`${baseUrl}/api/admin/orders/export`)
+    assert.equal(unauthExport.status, 401)
+    assertApiSecurityHeaders(unauthExport)
+
+    const okExport = await fetch(`${baseUrl}/api/admin/orders/export`, { headers: adminHeaders })
+    assert.equal(okExport.status, 200)
+    assertApiSecurityHeaders(okExport)
+    assert.equal(okExport.headers.get('content-type'), 'text/csv; charset=utf-8')
+    assert.match(okExport.headers.get('content-disposition') ?? '', /^attachment; filename="sakimu-orders-\d{4}-\d{2}-\d{2}\.csv"$/)
+    const okCsvBytes = new Uint8Array(await okExport.arrayBuffer())
+    assert.deepEqual([...okCsvBytes.slice(0, 3)], [0xef, 0xbb, 0xbf])
+    assert.ok(new TextDecoder('utf-8').decode(okCsvBytes).startsWith('订单号,'))
 
     const badBillDate = await fetch(`${baseUrl}/api/admin/bill?date=2026-02-30`, { headers: adminHeaders })
     assert.equal(badBillDate.status, 400)

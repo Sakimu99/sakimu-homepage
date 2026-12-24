@@ -5,6 +5,11 @@
 import { ApiError, AlipayError, badRequest, conflict, notFound, unavailable } from './errors.js'
 import * as alipayCore from './alipay-core.js'
 import { safeTokenEqual } from './http-security.js'
+import {
+  MAX_CSV_EXPORT_ROWS,
+  buildOrdersCsv,
+  enrichAdminStats,
+} from './order-analytics.js'
 
 export const STATUS = {
   PENDING: 'PENDING',
@@ -531,7 +536,7 @@ export function createService(ctx) {
     }
     const [orders, summary] = await Promise.all([store.listOrders(options), store.stats()])
     return {
-      stats: summary,
+      stats: enrichAdminStats(summary),
       orders: orders.map((order) => ({
         ...publicOrder(order),
         pay_method: order.pay_method ?? 'page',
@@ -540,6 +545,21 @@ export function createService(ctx) {
         events: order.events ?? [],
         last_trade_status: order.last_trade_status ?? null,
       })),
+    }
+  }
+
+  async function exportAdminOrdersCsv(options = {}) {
+    if (options.status !== undefined && options.status !== '' && !VALID_STATUSES.has(options.status)) {
+      throw badRequest('订单状态筛选参数不合法')
+    }
+    const rawLimit = options.limit ?? MAX_CSV_EXPORT_ROWS
+    const boundedLimit = Math.max(1, Math.min(Number(rawLimit) || MAX_CSV_EXPORT_ROWS, MAX_CSV_EXPORT_ROWS))
+    const orders = await store.listOrders({ status: options.status, limit: boundedLimit })
+    const dateStamp = alipayCore.beijingTimestamp(new Date()).slice(0, 10)
+    return {
+      csv: buildOrdersCsv(orders, STATUS_LABEL),
+      count: orders.length,
+      filename: `sakimu-orders-${dateStamp}.csv`,
     }
   }
 
@@ -566,6 +586,7 @@ export function createService(ctx) {
     queryRefund,
     billDownloadUrl: billDownloadUrlOf,
     adminOrders,
+    exportAdminOrdersCsv,
     requireAdmin,
   }
 }

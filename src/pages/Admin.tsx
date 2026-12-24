@@ -5,6 +5,7 @@ import {
   ArrowLeft,
   Ban,
   Download,
+  FileSpreadsheet,
   Loader2,
   LogOut,
   RefreshCw,
@@ -23,6 +24,7 @@ import {
   adminCloseOrder,
   adminRefundOrder,
   adminSyncOrder,
+  exportAdminOrdersCsv,
   fetchAdminOrders,
   fetchBillUrl,
   PayApiError,
@@ -258,6 +260,51 @@ export default function Admin() {
     }
   }
 
+  async function handleExportCsv() {
+    if (busyRef.current) return
+    busyRef.current = true
+    actionControllerRef.current?.abort()
+    const controller = new AbortController()
+    actionControllerRef.current = controller
+    setBusy('export-csv')
+    setError('')
+    setNotice('')
+    try {
+      const { blob, filename } = await exportAdminOrdersCsv(token, status || undefined, {
+        signal: controller.signal,
+      })
+      if (controller.signal.aborted) return
+      const objectUrl = URL.createObjectURL(blob)
+      try {
+        const anchor = document.createElement('a')
+        anchor.href = objectUrl
+        anchor.download = filename
+        anchor.style.display = 'none'
+        document.body.appendChild(anchor)
+        anchor.click()
+        anchor.remove()
+      } finally {
+        window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000)
+      }
+      setNotice(`已导出订单 CSV（${filename}）`)
+    } catch (err) {
+      if (controller.signal.aborted) return
+      if (err instanceof PayApiError && err.code === 'UNAUTHORIZED') {
+        writeStoredToken('')
+        setToken('')
+        setError('后台口令已失效，请重新输入')
+      } else {
+        setError(err instanceof Error ? err.message : '导出 CSV 失败')
+      }
+    } finally {
+      if (actionControllerRef.current === controller) actionControllerRef.current = null
+      if (!controller.signal.aborted) {
+        busyRef.current = false
+        setBusy('')
+      }
+    }
+  }
+
   return (
     <main className="min-h-screen bg-[#faf7fc]">
       <div className="mx-auto max-w-6xl px-4 py-10">
@@ -348,6 +395,19 @@ export default function Admin() {
                 />
                 <button
                   type="button"
+                  onClick={() => void handleExportCsv()}
+                  disabled={busy === 'export-csv'}
+                  className="inline-flex items-center gap-2 rounded-2xl border border-pink-200 bg-white px-4 py-2.5 text-sm font-semibold text-[#e2548f] transition-colors hover:border-[#f27dab] hover:bg-pink-50 disabled:opacity-60"
+                >
+                  {busy === 'export-csv' ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <FileSpreadsheet className="h-4 w-4" />
+                  )}
+                  导出 CSV
+                </button>
+                <button
+                  type="button"
                   onClick={() => void handleBill()}
                   disabled={busy === 'bill'}
                   className="inline-flex items-center gap-2 rounded-2xl bg-[#2e3060] px-4 py-2.5 text-sm font-semibold text-white transition-opacity hover:opacity-90 disabled:opacity-60"
@@ -371,14 +431,21 @@ export default function Admin() {
             </div>
 
             {stats && (
-              <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+              <div
+                aria-label="订单转化概览"
+                className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-7"
+              >
                 {[
                   { label: '总订单', value: String(stats.total) },
-                  { label: '待支付', value: String(stats.pending) },
                   { label: '已支付', value: String(stats.paid) },
-                  { label: '已关闭', value: String(stats.closed) },
+                  { label: '待支付 / 关闭', value: `${stats.pending} / ${stats.closed}` },
                   { label: '已退款', value: String(stats.refunded) },
-                  { label: '已收定金', value: `¥${stats.total_paid_amount}` },
+                  { label: '已收定金 (CNY)', value: `¥${stats.total_paid_amount}` },
+                  {
+                    label: '支付转化率',
+                    value: `${(Number.isFinite(stats.conversion_rate) ? stats.conversion_rate : 0).toFixed(1)}%`,
+                  },
+                  { label: '待处理占比', value: `${stats.total > 0 ? ((stats.unpaid_or_closed / stats.total) * 100).toFixed(1) : '0.0'}%` },
                 ].map((item) => (
                   <div key={item.label} className="rounded-2xl border border-pink-100 bg-white px-4 py-3">
                     <div className="text-[11px] text-[#8b8fd0]">{item.label}</div>

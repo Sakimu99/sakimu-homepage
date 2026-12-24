@@ -9,6 +9,7 @@ import { ApiError } from '../../shared/errors.js'
 import { parseNotifyBody } from '../../shared/alipay-core.js'
 import {
   API_SECURITY_HEADERS,
+  MAX_ADMIN_LIMIT,
   MAX_JSON_BYTES,
   MAX_NOTIFY_BYTES,
   assertJsonContentType,
@@ -220,6 +221,22 @@ export async function onRequest(context) {
         const status = url.searchParams.get('status') || undefined
         const limit = parseAdminLimit(url.searchParams.get('limit'))
         return json({ ok: true, ...(await service.adminOrders({ status, limit })) })
+      }
+
+      if (path === '/api/admin/orders/export') {
+        if (method !== 'GET') return methodNotAllowed('GET')
+        const status = url.searchParams.get('status') || undefined
+        const rawLimit = url.searchParams.get('limit')
+        const limit = rawLimit !== null && rawLimit !== '' ? parseAdminLimit(rawLimit) : MAX_ADMIN_LIMIT
+        const { csv, filename } = await service.exportAdminOrdersCsv({ status, limit })
+        return new Response(csv, {
+          status: 200,
+          headers: {
+            'content-type': 'text/csv; charset=utf-8',
+            'content-disposition': `attachment; filename="${filename}"`,
+            ...API_SECURITY_HEADERS,
+          },
+        })
       }
 
       const adminOrder = /^\/api\/admin\/orders\/([^/]+)\/(sync|close|refund)$/.exec(path)

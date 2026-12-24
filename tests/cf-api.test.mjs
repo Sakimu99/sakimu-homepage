@@ -120,6 +120,7 @@ describe('CF Pages Functions /api/* security & contract hardening', () => {
       ['/api/alipay/notify', 'GET', {}, 'POST'],
       ['/api/alipay/return', 'POST', {}, 'GET'],
       ['/api/admin/orders', 'POST', adminHeaders, 'GET'],
+      ['/api/admin/orders/export', 'POST', adminHeaders, 'GET'],
       ['/api/admin/orders/SM20260101000000ABCD/sync', 'GET', adminHeaders, 'POST'],
       ['/api/admin/orders/SM20260101000000ABCD/close', 'GET', adminHeaders, 'POST'],
       ['/api/admin/orders/SM20260101000000ABCD/refund', 'GET', adminHeaders, 'POST'],
@@ -311,5 +312,51 @@ describe('CF Pages Functions /api/* security & contract hardening', () => {
       env,
     })
     assert.equal(await forgedRes.text(), 'failure')
+
+    // Admin conversion stats + authenticated formula-safe CSV export
+    const unauthCsv = await callApi('/api/admin/orders/export', { env })
+    assert.equal(unauthCsv.status, 401)
+    assertApiSecurityHeaders(unauthCsv)
+
+    const formulaOrder = await callApi('/api/deposit/orders', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        name: '=CMD()测试',
+        contact: '+8613800005678',
+        type: 'AI 应用',
+        remark: '@SUM(1+1),"备注"',
+      }),
+      env,
+    })
+    assert.equal(formulaOrder.status, 201)
+
+    const adminList = await callApi('/api/admin/orders', {
+      headers: { 'x-admin-token': ADMIN_TOKEN },
+      env,
+    })
+    assert.equal(adminList.status, 200)
+    const adminBody = await adminList.json()
+    assert.equal(adminBody.stats.total, 2)
+    assert.equal(adminBody.stats.paid, 1)
+    assert.equal(adminBody.stats.unpaid_or_closed, 1)
+    assert.equal(adminBody.stats.conversion_rate, 50)
+
+    const csvRes = await callApi('/api/admin/orders/export', {
+      headers: { 'x-admin-token': ADMIN_TOKEN },
+      env,
+    })
+    assert.equal(csvRes.status, 200)
+    assertApiSecurityHeaders(csvRes)
+    assert.equal(csvRes.headers.get('content-type'), 'text/csv; charset=utf-8')
+    assert.match(csvRes.headers.get('content-disposition') ?? '', /^attachment; filename="sakimu-orders-\d{4}-\d{2}-\d{2}\.csv"$/)
+    const csvBytes = new Uint8Array(await csvRes.arrayBuffer())
+    assert.deepEqual([...csvBytes.slice(0, 3)], [0xef, 0xbb, 0xbf])
+    const csvText = new TextDecoder('utf-8').decode(csvBytes)
+    assert.ok(csvText.startsWith('订单号,'))
+    assert.ok(csvText.includes("'=CMD()测试"))
+    assert.ok(csvText.includes("'+8613800005678"))
+    assert.ok(csvText.includes('"\'@SUM(1+1),""备注"""'))
+    assert.ok(!csvText.includes(ADMIN_TOKEN))
   })
 })

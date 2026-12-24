@@ -59,7 +59,9 @@ export type AdminStats = {
   paid: number
   closed: number
   refunded: number
+  unpaid_or_closed: number
   total_paid_amount: string
+  conversion_rate: number
 }
 
 export class PayApiError extends Error {
@@ -294,4 +296,63 @@ export function fetchBillUrl(token: string, date: string, type = 'trade', option
     `/api/admin/bill?type=${encodeURIComponent(type)}&date=${encodeURIComponent(date)}`,
     adminInit(token, 'GET', undefined, options?.signal),
   )
+}
+
+export async function exportAdminOrdersCsv(
+  token: string,
+  status?: string,
+  options?: { signal?: AbortSignal },
+): Promise<{ blob: Blob; filename: string }> {
+  const controller = new AbortController()
+  const externalSignal = options?.signal
+  const onExternalAbort = () => controller.abort(externalSignal?.reason)
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      throw new DOMException('Request aborted', 'AbortError')
+    }
+    externalSignal.addEventListener('abort', onExternalAbort, { once: true })
+  }
+  const timer = window.setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS)
+
+  const query = status ? `?status=${encodeURIComponent(status)}` : ''
+  let response: Response
+  try {
+    response = await fetch(`/api/admin/orders/export${query}`, {
+      method: 'GET',
+      signal: controller.signal,
+      headers: { 'x-admin-token': token, accept: 'text/csv, application/json' },
+    })
+  } catch (err) {
+    if (externalSignal?.aborted) {
+      throw err instanceof Error ? err : new DOMException('Request aborted', 'AbortError')
+    }
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      throw new PayApiError('导出请求超时，请稍后重试', 'TIMEOUT')
+    }
+    throw new PayApiError('支付服务暂时连不上，请稍后再试', 'NETWORK_ERROR')
+  } finally {
+    window.clearTimeout(timer)
+    externalSignal?.removeEventListener('abort', onExternalAbort)
+  }
+
+  if (!response.ok) {
+    let payload: Record<string, unknown> = {}
+    try {
+      payload = (await response.json()) as Record<string, unknown>
+    } catch {
+      /* 非 JSON 错误体使用状态码兜底 */
+    }
+    throw new PayApiError(
+      String(payload.message ?? `导出失败（${response.status}）`),
+      String(payload.code ?? response.status),
+      payload.detail,
+    )
+  }
+
+  const disposition = response.headers.get('content-disposition') ?? ''
+  const fileMatch = /filename="([^"]+)"/i.exec(disposition)
+  const rawName = fileMatch?.[1]?.replace(/[^A-Za-z0-9._-]/g, '') || ''
+  const filename = rawName && rawName.endsWith('.csv') ? rawName : 'sakimu-orders.csv'
+  const blob = await response.blob()
+  return { blob, filename }
 }

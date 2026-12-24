@@ -1,0 +1,178 @@
+import assert from 'node:assert/strict'
+import { describe, it } from 'node:test'
+import {
+  ESTIMATOR_MODULES,
+  ESTIMATOR_PROJECT_TYPES,
+  MAX_ESTIMATE_SUMMARY_CHARS,
+  calculateProjectEstimate,
+  formatBudgetRange,
+} from '../shared/estimator.js'
+import {
+  MAX_CSV_EXPORT_ROWS,
+  buildOrdersCsv,
+  enrichAdminStats,
+  escapeCsvField,
+  sanitizeCsvCell,
+} from '../shared/order-analytics.js'
+import { PROJECT_TYPES, STATUS_LABEL } from '../shared/service.js'
+
+describe('order analytics & CSV formula-injection defense', () => {
+  it('enriches admin stats with accurate conversion_rate, unpaid_or_closed, and cent precision', () => {
+    const empty = enrichAdminStats({ total: 0, pending: 0, paid: 0, closed: 0, refunded: 0, total_paid_amount: '0.00' })
+    assert.deepEqual(empty, {
+      total: 0,
+      pending: 0,
+      paid: 0,
+      closed: 0,
+      refunded: 0,
+      unpaid_or_closed: 0,
+      total_paid_amount: '0.00',
+      conversion_rate: 0,
+    })
+
+    const mixed = enrichAdminStats({
+      total: 3,
+      pending: 1,
+      paid: 1,
+      closed: 1,
+      refunded: 0,
+      total_paid_amount: '15.05',
+    })
+    assert.equal(mixed.unpaid_or_closed, 2)
+    assert.equal(mixed.conversion_rate, 33.3)
+    assert.equal(mixed.total_paid_amount, '15.05')
+
+    const sanitized = enrichAdminStats({
+      total: -5,
+      pending: Number.NaN,
+      paid: 2,
+      total_paid_amount: 'invalid',
+    })
+    assert.equal(sanitized.total, 0)
+    assert.equal(sanitized.pending, 0)
+    assert.equal(sanitized.total_paid_amount, '0.00')
+    assert.equal(sanitized.conversion_rate, 0)
+  })
+
+  it('neutralizes all OWASP CSV formula prefixes (= + - @ \\t \\r and leading whitespace)', () => {
+    const payloads = [
+      '=CMD|\' /C calc\'!A0',
+      '+13800001111',
+      '-2+3',
+      '@SUM(1+1)',
+      '\t=1+1',
+      '\r=1+1',
+      '   =HYPERLINK("https://evil.example")',
+      ' \t+100',
+    ]
+    for (const payload of payloads) {
+      const sanitized = sanitizeCsvCell(payload)
+      assert.ok(sanitized.startsWith("'"), `expected leading single quote for ${JSON.stringify(payload)}`)
+    }
+
+    assert.equal(sanitizeCsvCell('normal text'), 'normal text')
+    assert.equal(sanitizeCsvCell('a\u0000b'), 'ab')
+    assert.equal(sanitizeCsvCell(null), '')
+    assert.equal(escapeCsvField('a, "b"\nc'), '"a, ""b""\nc"')
+    assert.equal(escapeCsvField('=1+1,"x"'), '"\'=1+1,""x"""')
+  })
+
+  it('builds UTF-8 BOM RFC 4180 CSV, neutralizes malicious fields, and enforces row cap', () => {
+    const orders = [
+      {
+        out_trade_no: 'SM202612240001',
+        status: 'PAID',
+        amount: '5.00',
+        refunded_amount: '0.00',
+        pay_method: 'page',
+        buyer: {
+          name: '=HYPERLINK("https://evil.example")',
+          contact: '+8613800001111',
+          type: 'AI 应用',
+          remark: '@SUM(A1:A2),含"引号"',
+        },
+        trade_no: '202612240001',
+        created_at: '2026-12-24T10:00:00.000Z',
+        paid_at: '2026-12-24T10:01:00.000Z',
+      },
+    ]
+
+    const csv = buildOrdersCsv(orders, STATUS_LABEL)
+    assert.ok(csv.startsWith('\uFEFF'))
+    assert.ok(csv.endsWith('\r\n'))
+    const lines = csv.slice(1).trimEnd().split('\r\n')
+    assert.equal(lines.length, 2)
+    assert.ok(lines[0].includes('订单号,状态,状态码,金额(CNY)'))
+    assert.ok(lines[1].includes('"\'=HYPERLINK(""https://evil.example"")"'))
+    assert.ok(lines[1].includes("'+8613800001111"))
+    assert.ok(lines[1].includes('"\'@SUM(A1:A2),含""引号"""'))
+
+    // Bounded row cap <= MAX_CSV_EXPORT_ROWS
+    const oversized = Array.from({ length: MAX_CSV_EXPORT_ROWS + 25 }, (_, i) => ({
+      out_trade_no: `SM${i}`,
+      status: 'PENDING',
+      amount: '5.00',
+      buyer: { name: 'u', contact: '13800000000', type: '其他', remark: '' },
+    }))
+    const cappedLines = buildOrdersCsv(oversized, STATUS_LABEL).slice(1).trimEnd().split('\r\n')
+    assert.equal(cappedLines.length, MAX_CSV_EXPORT_ROWS + 1)
+  })
+})
+
+describe('interactive project scope & timeline estimator', () => {
+  it('maps every estimator project type to a valid deposit PROJECT_TYPES value', () => {
+    for (const pt of ESTIMATOR_PROJECT_TYPES) {
+      assert.ok(PROJECT_TYPES.includes(pt.depositType), `${pt.id} depositType ${pt.depositType} must be valid`)
+      const est = calculateProjectEstimate({ projectTypeId: pt.id })
+      assert.equal(est.projectTypeId, pt.id)
+      assert.ok(est.minDays >= 1 && est.maxDays > est.minDays)
+      assert.ok(est.minBudget >= 500 && est.maxBudget > est.minBudget)
+      assert.ok(est.summaryText.length <= MAX_ESTIMATE_SUMMARY_CHARS)
+    }
+  })
+
+  it('adds deduplicated known modules, applies urgency factors, and caps summary <= 200 chars', () => {
+    const base = calculateProjectEstimate({ projectTypeId: 'web-fullstack', moduleIds: [], urgencyId: 'standard' })
+    const withMods = calculateProjectEstimate({
+      projectTypeId: 'web-fullstack',
+      moduleIds: ['payment', 'payment', 'ops-deploy', 'unknown-mod'],
+      urgencyId: 'standard',
+    })
+    assert.deepEqual(withMods.moduleIds, ['payment', 'ops-deploy'])
+    assert.ok(withMods.minDays > base.minDays)
+    assert.ok(withMods.minBudget > base.minBudget)
+
+    const fast = calculateProjectEstimate({
+      projectTypeId: 'web-fullstack',
+      moduleIds: ['payment', 'ops-deploy'],
+      urgencyId: 'fast',
+    })
+    assert.ok(fast.maxDays < withMods.maxDays)
+    assert.ok(fast.minBudget > withMods.minBudget)
+
+    const flexible = calculateProjectEstimate({
+      projectTypeId: 'web-fullstack',
+      moduleIds: ['payment', 'ops-deploy'],
+      urgencyId: 'flexible',
+    })
+    assert.ok(flexible.maxDays > withMods.maxDays)
+    assert.ok(flexible.minBudget < withMods.minBudget)
+
+    // All 5 modules selected + longest type name still fits <= 200 chars for #deposit-remark
+    const allModules = calculateProjectEstimate({
+      projectTypeId: 'mobile-app',
+      moduleIds: ESTIMATOR_MODULES.map((m) => m.id),
+      urgencyId: 'fast',
+    })
+    assert.equal(allModules.moduleIds.length, ESTIMATOR_MODULES.length)
+    assert.ok(allModules.summaryText.length <= MAX_ESTIMATE_SUMMARY_CHARS)
+    assert.equal(formatBudgetRange(8000, 18000), '¥8,000 ~ ¥1.8万')
+  })
+
+  it('falls back safely on unknown project type or urgency', () => {
+    const est = calculateProjectEstimate({ projectTypeId: 'nonexistent', moduleIds: null, urgencyId: 'warp-speed' })
+    assert.equal(est.projectTypeId, 'ai-agent')
+    assert.equal(est.urgencyId, 'standard')
+    assert.deepEqual(est.moduleIds, [])
+  })
+})
