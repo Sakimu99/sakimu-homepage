@@ -56,6 +56,19 @@ export declare const ESTIMATOR_PROJECT_TYPES: readonly EstimatorProjectType[]
 export declare const ESTIMATOR_MODULES: readonly EstimatorModule[]
 export declare const ESTIMATOR_URGENCIES: readonly EstimatorUrgency[]
 
+export interface EstimatorDeepLinkInput extends ProjectEstimateInput {
+  target?: 'estimator' | 'deposit'
+}
+
+export interface ParsedEstimatorDeepLink {
+  hasPreset: boolean
+  projectTypeId: string
+  moduleIds: string[]
+  urgencyId: string
+}
+
 export declare function formatCnyShort(amount: number): string
 export declare function formatBudgetRange(minBudget: number, maxBudget: number): string
 export declare function calculateProjectEstimate(input?: ProjectEstimateInput): ProjectEstimateResult
+export declare function buildEstimatorDeepLink(input?: EstimatorDeepLinkInput): string
+export declare function parseEstimatorDeepLink(rawSearch?: string | URLSearchParams): ParsedEstimatorDeepLink

@@ -1,4 +1,5 @@
 import { useRef } from 'react'
+import { useLocation } from 'react-router'
 import ScopeEstimator from '@/sections/ScopeEstimator'
 import Deposit, { type DepositHandle } from '@/sections/Deposit'
 import About from '@/sections/About'
@@ -11,11 +12,13 @@ import { useReveal } from '@/hooks/useReveal'
  */
 export default function HomeBelowFold() {
   useReveal()
+  const { search } = useLocation()
   const depositRef = useRef<DepositHandle>(null)
 
   return (
     <>
       <ScopeEstimator
+        key={search}
         onApplyEstimate={(estimate) => {
           depositRef.current?.applyEstimate(estimate.depositType, estimate.summaryText)
         }}

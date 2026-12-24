@@ -22,6 +22,11 @@ export type Service = {
   includes: string[]
   deliverables: string[]
   accent: string
+  estimatorPreset: {
+    projectTypeId: string
+    moduleIds: string[]
+    urgencyId?: string
+  }
 }
 
 export const SERVICES: Service[] = [
@@ -35,6 +40,7 @@ export const SERVICES: Service[] = [
     includes: ['品牌视觉落地（配色 / 字体 / 组件）', '响应式布局，手机端单独适配', 'SEO 基础配置与站点地图', '表单 / 在线咨询 / 地图等常用模块'],
     deliverables: ['完整源码 + 部署文档', '域名与服务器配置协助', '上线后 30 天免费修 Bug'],
     accent: 'from-[#f27dab] to-[#8b5fbf]',
+    estimatorPreset: { projectTypeId: 'web-fullstack', moduleIds: ['ui-design'] },
   },
   {
     code: 'mini',
@@ -46,6 +52,7 @@ export const SERVICES: Service[] = [
     includes: ['页面与交互设计', '登录 / 支付 / 消息通知', '后台管理与数据看板', '提审与发布协助'],
     deliverables: ['前端源码 + 后端接口', '管理后台账号', '小程序备案与类目配置指导'],
     accent: 'from-[#5b8cff] to-[#7c5cff]',
+    estimatorPreset: { projectTypeId: 'miniapp', moduleIds: ['payment'] },
   },
   {
     code: 'webapp',
@@ -57,6 +64,7 @@ export const SERVICES: Service[] = [
     includes: ['需求梳理与原型', '权限体系（角色 / 组织 / 操作日志）', '数据表格、报表与导出', '接口对接（ERP / 支付 / 第三方 API）'],
     deliverables: ['前后端完整源码', '数据库设计说明', '部署脚本与运维手册'],
     accent: 'from-[#22c55e] to-[#0ea5e9]',
+    estimatorPreset: { projectTypeId: 'admin-ops', moduleIds: ['auth-rbac', 'ops-deploy'] },
   },
   {
     code: 'ai',
@@ -68,6 +76,7 @@ export const SERVICES: Service[] = [
     includes: ['知识库接入与检索增强（RAG）', '多轮对话与工具调用', '成本与速率控制', '效果评测与调优'],
     deliverables: ['应用源码 + 提示词工程文档', '向量库与模型配置说明', '按调用量计费的成本估算'],
     accent: 'from-[#8b5fbf] to-[#e2548f]',
+    estimatorPreset: { projectTypeId: 'ai-agent', moduleIds: ['ai-rag'] },
   },
   {
     code: 'app',
@@ -79,6 +88,7 @@ export const SERVICES: Service[] = [
     includes: ['跨端框架开发（iOS / Android）', '账号体系与消息推送', '支付与内购接入', '上架与灰度发布'],
     deliverables: ['工程源码 + 打包说明', '签名与证书配置清单', '应用商店元数据'],
     accent: 'from-[#f59e0b] to-[#ef4444]',
+    estimatorPreset: { projectTypeId: 'mobile-app', moduleIds: ['auth-rbac', 'payment'] },
   },
   {
     code: 'design',
@@ -90,6 +100,70 @@ export const SERVICES: Service[] = [
     includes: ['界面设计与组件规范', '移动端 / 桌面端两套尺寸', '改版前后对照与走查', '可交付 Figma 源文件'],
     deliverables: ['Figma 设计稿', '切图与图标资源', '设计规范文档'],
     accent: 'from-[#06b6d4] to-[#3b82f6]',
+    estimatorPreset: { projectTypeId: 'web-fullstack', moduleIds: ['ui-design'] },
+  },
+]
+
+export type ServiceComparisonPackage = {
+  id: string
+  name: string
+  badge: string
+  audience: string
+  deliverables: string
+  cycle: string
+  support: string
+  priceRange: string
+  estimatorPreset: {
+    projectTypeId: string
+    moduleIds: string[]
+    urgencyId?: string
+  }
+}
+
+export const SERVICE_COMPARISON_PACKAGES: ServiceComparisonPackage[] = [
+  {
+    id: 'web-fullstack',
+    name: '品牌官网启航版',
+    badge: '高性价比',
+    audience: '初创品牌 / 企业展示 / 营销获客落地页',
+    deliverables: '响应式前端 + SEO/Sitemap + 咨询表单 + 完整源码',
+    cycle: '7 ~ 14 工作日',
+    support: '100% 源码移交 · 上线后 30 天免费修 Bug',
+    priceRange: '¥5,000 ~ ¥1.2万',
+    estimatorPreset: { projectTypeId: 'web-fullstack', moduleIds: ['ui-design'] },
+  },
+  {
+    id: 'miniapp',
+    name: '小程序业务版',
+    badge: '常用推荐',
+    audience: '预约下单 / 轻电商 / 会员服务小程序',
+    deliverables: '微信/支付宝小程序 + 在线支付 + 管理后台 + 提审协助',
+    cycle: '12 ~ 19 工作日',
+    support: '100% 源码移交 · 30 天缺陷质保 + 备案指导',
+    priceRange: '¥8,000 ~ ¥1.85万',
+    estimatorPreset: { projectTypeId: 'miniapp', moduleIds: ['payment'] },
+  },
+  {
+    id: 'ai-agent',
+    name: 'AI 智能体实战版',
+    badge: '热门方案',
+    audience: '企业知识库问答 / 客服 Agent / 自动化工作流',
+    deliverables: 'RAG 知识库 + 模型编排 + 速率成本控制 + 评测文档',
+    cycle: '13 ~ 23 工作日',
+    support: '100% 源码移交 · 30 天调优质保 + 提示词手册',
+    priceRange: '¥1.15万 ~ ¥2.5万',
+    estimatorPreset: { projectTypeId: 'ai-agent', moduleIds: ['ai-rag'] },
+  },
+  {
+    id: 'admin-ops',
+    name: '全栈后台与运维版',
+    badge: '企业定制',
+    audience: '内部管理系统 / 多角色审批 / 监控告警中台',
+    deliverables: '前后端源码 + RBAC 权限 + 报表导出 + 部署监控脚本',
+    cycle: '15 ~ 29 工作日',
+    support: '100% 源码移交 · 30 天缺陷质保 + 运维手册',
+    priceRange: '¥1.35万 ~ ¥3.15万',
+    estimatorPreset: { projectTypeId: 'admin-ops', moduleIds: ['auth-rbac', 'ops-deploy'] },
   },
 ]
 

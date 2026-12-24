@@ -241,6 +241,17 @@ async function runWithNodePlaywright(chromium, origin) {
           const copyBtnCount = await page.locator('button[type="button"][aria-live="polite"]').count()
           if (copyBtnCount < 1) failures.push('/contact copy button missing aria-live="polite"')
         }
+        if (spec.path === '/services') {
+          if ((await page.locator('[data-compare-row]').count()) !== 4) {
+            failures.push(`${vpName} /services comparison matrix did not render 4 rows`)
+          }
+          await page.click('[data-compare-pkg="admin-ops"]')
+          const pressed = await page.locator('[data-compare-pkg="admin-ops"]').getAttribute('aria-pressed')
+          const rowHighlighted = await page.locator('[data-compare-row="admin-ops"]').getAttribute('data-highlighted')
+          if (pressed !== 'true' || rowHighlighted !== 'true') {
+            failures.push(`${vpName} /services comparison highlight toggle failed (pressed=${pressed}, row=${rowHighlighted})`)
+          }
+        }
         if (spec.path === '/cases') {
           await page.click('[data-case-kind="AI 应用"]')
           if ((await page.locator('[data-case-card]').count()) !== 1) {
@@ -309,6 +320,23 @@ async function runWithNodePlaywright(chromium, origin) {
       })
     })
     e2ePage.on('pageerror', (e) => e2ePageErrs.push(String(e)))
+
+    await e2ePage.goto(`${origin}/services`, { waitUntil: 'networkidle' })
+    let deepLinkApiHits = 0
+    const onDeepLinkReq = (req) => {
+      if (req.url().includes('/api/') && !req.url().includes('/api/deposit/config')) deepLinkApiHits += 1
+    }
+    e2ePage.on('request', onDeepLinkReq)
+    await e2ePage.click('[data-service-estimate="ai-agent"]')
+    await e2ePage.waitForURL(/\?est_type=ai-agent.*#estimator/, { timeout: 5000 })
+    await e2ePage.locator('[data-estimator-type="ai-agent"][aria-pressed="true"]').waitFor({ timeout: 5000 })
+    const ragPreselected = await e2ePage.locator('[data-estimator-module="ai-rag"]').getAttribute('aria-pressed')
+    e2ePage.off('request', onDeepLinkReq)
+    if (deepLinkApiHits !== 0 || ragPreselected !== 'true') {
+      failures.push(`e2e: /services -> estimator deep-link failed (apiHits=${deepLinkApiHits}, rag=${ragPreselected})`)
+    } else {
+      console.log('  ✓ e2e     /services comparison -> estimator deep-link (0 API reqs)')
+    }
 
     await e2ePage.goto(`${origin}/`, { waitUntil: 'networkidle' })
     await e2ePage.keyboard.press('Tab')
@@ -387,11 +415,16 @@ async function runWithNodePlaywright(chromium, origin) {
       failures.push(`e2e: admin CSV export response invalid: status=${csvResp.status()} headers=${JSON.stringify(csvRespHdrs)}`)
     }
     await e2ePage.locator('[role="status"]', { hasText: '已导出订单 CSV' }).waitFor({ timeout: 5000 })
-    // 后台检索 + 详情抽屉 (Escape 关闭) + 快捷状态胶囊过滤
+    // 后台排序 + 检索 + 详情抽屉 (复制单号 + Escape 关闭) + 快捷状态胶囊过滤
+    await e2ePage.selectOption('[data-admin-sort]', 'amount_desc')
+    await e2ePage.selectOption('[data-admin-sort]', 'status')
+    await e2ePage.selectOption('[data-admin-sort]', 'newest')
     await e2ePage.fill('#admin-order-search', '管理系统')
     await e2ePage.locator(`text=${createdOrderNo}`).first().waitFor({ timeout: 5000 })
     await e2ePage.click(`[data-order-detail="${createdOrderNo}"]`)
     await e2ePage.locator('[role="dialog"]', { hasText: '审计事件时间线' }).waitFor({ timeout: 5000 })
+    await e2ePage.click(`[data-drawer-copy-order-no="${createdOrderNo}"]`)
+    await e2ePage.locator(`[data-drawer-copy-order-no="${createdOrderNo}"]`, { hasText: '已复制单号' }).waitFor({ timeout: 5000 })
     await e2ePage.keyboard.press('Escape')
     await e2ePage.locator('[role="dialog"]').waitFor({ state: 'detached', timeout: 5000 })
     await e2ePage.fill('#admin-order-search', '')
@@ -550,6 +583,12 @@ with sync_playwright() as p:
             if vp_name == "desktop" and route == "/contact":
                 if page.locator('button[type="button"][aria-live="polite"]').count() < 1:
                     failures.append('/contact copy button missing aria-live="polite"')
+            if route == "/services":
+                if page.locator("[data-compare-row]").count() != 4:
+                    failures.append(f"{vp_name} /services comparison matrix did not render 4 rows")
+                page.click('[data-compare-pkg="admin-ops"]')
+                if page.locator('[data-compare-pkg="admin-ops"]').get_attribute("aria-pressed") != "true" or page.locator('[data-compare-row="admin-ops"]').get_attribute("data-highlighted") != "true":
+                    failures.append(f"{vp_name} /services comparison highlight toggle failed")
             if route == "/cases":
                 page.click('[data-case-kind="AI 应用"]')
                 if page.locator("[data-case-card]").count() != 1:
@@ -605,6 +644,20 @@ with sync_playwright() as p:
     e2e_page_errs = []
     e2e_page.add_init_script("window.__cspViolations=[];document.addEventListener('securitypolicyviolation',e=>window.__cspViolations.push({d:e.violatedDirective,b:e.blockedURI}));")
     e2e_page.on("pageerror", lambda e: e2e_page_errs.append(str(e)))
+
+    e2e_page.goto(f"{origin}/services", wait_until="networkidle")
+    deep_api_hits = []
+    on_deep_req = lambda req: deep_api_hits.append(req.url) if ("/api/" in req.url and "/api/deposit/config" not in req.url) else None
+    e2e_page.on("request", on_deep_req)
+    e2e_page.click('[data-service-estimate="ai-agent"]')
+    e2e_page.wait_for_url("**/?est_type=ai-agent*#estimator", timeout=5000)
+    e2e_page.locator('[data-estimator-type="ai-agent"][aria-pressed="true"]').wait_for(timeout=5000)
+    rag_pre = e2e_page.locator('[data-estimator-module="ai-rag"]').get_attribute("aria-pressed")
+    e2e_page.remove_listener("request", on_deep_req)
+    if deep_api_hits or rag_pre != "true":
+        failures.append(f"e2e: /services -> estimator deep-link failed (apiHits={len(deep_api_hits)}, rag={rag_pre})")
+    else:
+        print("  ✓ e2e     /services comparison -> estimator deep-link (0 API reqs)")
 
     e2e_page.goto(f"{origin}/", wait_until="networkidle")
     e2e_page.keyboard.press("Tab")
@@ -670,10 +723,15 @@ with sync_playwright() as p:
     if csv_resp.status != 200 or "text/csv" not in csv_hdrs.get("content-type", "") or csv_hdrs.get("cache-control") != "no-store":
         failures.append(f"e2e: admin CSV export response invalid: status={csv_resp.status} headers={csv_hdrs}")
     e2e_page.locator('[role="status"]', has_text="已导出订单 CSV").wait_for(timeout=5000)
+    e2e_page.select_option('[data-admin-sort]', "amount_desc")
+    e2e_page.select_option('[data-admin-sort]', "status")
+    e2e_page.select_option('[data-admin-sort]', "newest")
     e2e_page.fill("#admin-order-search", "管理系统")
     e2e_page.locator(f"text={created_no}").first.wait_for(timeout=5000)
     e2e_page.click(f'[data-order-detail="{created_no}"]')
     e2e_page.locator('[role="dialog"]', has_text="审计事件时间线").wait_for(timeout=5000)
+    e2e_page.click(f'[data-drawer-copy-order-no="{created_no}"]')
+    e2e_page.locator(f'[data-drawer-copy-order-no="{created_no}"]', has_text="已复制单号").wait_for(timeout=5000)
     e2e_page.keyboard.press("Escape")
     e2e_page.locator('[role="dialog"]').wait_for(state="detached", timeout=5000)
     e2e_page.fill("#admin-order-search", "")

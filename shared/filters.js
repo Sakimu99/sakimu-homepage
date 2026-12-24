@@ -1,8 +1,24 @@
 /**
- * 纯前端案例库与后台订单筛选工具（零外部依赖，供 React UI 与 Node 单测共用）。
+ * 纯前端案例库与后台订单筛选及排序工具（零外部依赖，供 React UI 与 Node 单测共用）。
  */
 
 export const MAX_FILTER_QUERY_CHARS = 120
+
+export const ADMIN_ORDER_SORT_KEYS = Object.freeze([
+  'newest',
+  'oldest',
+  'amount_desc',
+  'amount_asc',
+  'status',
+])
+
+const STATUS_SORT_RANK = Object.freeze({
+  PAID: 1,
+  PARTIALLY_REFUNDED: 2,
+  PENDING: 3,
+  REFUNDED: 4,
+  CLOSED: 5,
+})
 
 function tokenizeQuery(rawQuery) {
   const normalized = String(rawQuery ?? '')
@@ -86,4 +102,63 @@ export function filterAdminOrders(orders = [], { status = '', query = '' } = {})
 
     return tokens.every((tok) => haystack.includes(tok))
   })
+}
+
+function parseIsoMs(iso) {
+  if (typeof iso !== 'string' || !iso) return Number.NaN
+  const ms = Date.parse(iso)
+  return Number.isFinite(ms) ? ms : Number.NaN
+}
+
+function parseFiniteAmount(raw) {
+  const num = Number(raw)
+  return Number.isFinite(num) ? num : 0
+}
+
+function compareOrderNo(a, b) {
+  return String(a?.out_trade_no ?? '').localeCompare(String(b?.out_trade_no ?? ''))
+}
+
+/**
+ * 确定性后台订单排序（不修改原数组，所有模式均以 out_trade_no 作为稳定 tie-break）。
+ */
+export function sortAdminOrders(orders = [], sortKey = 'newest') {
+  if (!Array.isArray(orders)) return []
+  const key = ADMIN_ORDER_SORT_KEYS.includes(sortKey) ? sortKey : 'newest'
+  const copy = orders.slice()
+
+  copy.sort((a, b) => {
+    if (key === 'newest' || key === 'oldest') {
+      const aMs = parseIsoMs(a?.created_at)
+      const bMs = parseIsoMs(b?.created_at)
+      const aValid = Number.isFinite(aMs)
+      const bValid = Number.isFinite(bMs)
+      if (aValid && bValid && aMs !== bMs) {
+        return key === 'newest' ? bMs - aMs : aMs - bMs
+      }
+      if (aValid !== bValid) return aValid ? -1 : 1
+      return compareOrderNo(a, b)
+    }
+
+    if (key === 'amount_desc' || key === 'amount_asc') {
+      const aAmt = parseFiniteAmount(a?.amount)
+      const bAmt = parseFiniteAmount(b?.amount)
+      if (aAmt !== bAmt) {
+        return key === 'amount_desc' ? bAmt - aAmt : aAmt - bAmt
+      }
+      return compareOrderNo(a, b)
+    }
+
+    const aRank = STATUS_SORT_RANK[a?.status] ?? 99
+    const bRank = STATUS_SORT_RANK[b?.status] ?? 99
+    if (aRank !== bRank) return aRank - bRank
+    const aMs = parseIsoMs(a?.created_at)
+    const bMs = parseIsoMs(b?.created_at)
+    if (Number.isFinite(aMs) && Number.isFinite(bMs) && aMs !== bMs) {
+      return bMs - aMs
+    }
+    return compareOrderNo(a, b)
+  })
+
+  return copy
 }

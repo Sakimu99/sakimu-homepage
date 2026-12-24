@@ -1,10 +1,12 @@
 import { useMemo, useState } from 'react'
+import { useLocation } from 'react-router'
 import { ArrowDownRight, Calculator, Check, Clock, Mail, RotateCcw, Sparkles, Wallet } from 'lucide-react'
 import {
   ESTIMATOR_MODULES,
   ESTIMATOR_PROJECT_TYPES,
   ESTIMATOR_URGENCIES,
   calculateProjectEstimate,
+  parseEstimatorDeepLink,
   type ProjectEstimateResult,
 } from '../../shared/estimator.js'
 
@@ -15,10 +17,15 @@ interface ScopeEstimatorProps {
 }
 
 export default function ScopeEstimator({ onApplyEstimate }: ScopeEstimatorProps) {
-  const [projectTypeId, setProjectTypeId] = useState<string>(ESTIMATOR_PROJECT_TYPES[0].id)
-  const [moduleIds, setModuleIds] = useState<string[]>([])
-  const [urgencyId, setUrgencyId] = useState<string>('standard')
-  const [appliedHint, setAppliedHint] = useState('')
+  const { search } = useLocation()
+  const initialPreset = useMemo(() => parseEstimatorDeepLink(search), [search])
+
+  const [projectTypeId, setProjectTypeId] = useState<string>(initialPreset.projectTypeId)
+  const [moduleIds, setModuleIds] = useState<string[]>(initialPreset.moduleIds)
+  const [urgencyId, setUrgencyId] = useState<string>(initialPreset.urgencyId)
+  const [appliedHint, setAppliedHint] = useState(
+    initialPreset.hasPreset ? '已载入来自服务页的推荐方案，可继续微调或点击「带入咨询表单」' : '',
+  )
 
   const estimate = useMemo(
     () => calculateProjectEstimate({ projectTypeId, moduleIds, urgencyId }),

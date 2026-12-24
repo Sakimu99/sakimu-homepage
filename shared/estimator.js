@@ -132,6 +132,90 @@ export const ESTIMATOR_URGENCIES = Object.freeze([
 const TYPE_MAP = new Map(ESTIMATOR_PROJECT_TYPES.map((item) => [item.id, item]))
 const MODULE_MAP = new Map(ESTIMATOR_MODULES.map((item) => [item.id, item]))
 const URGENCY_MAP = new Map(ESTIMATOR_URGENCIES.map((item) => [item.id, item]))
+const VALID_TARGETS = new Set(['estimator', 'deposit'])
+const MAX_DEEP_LINK_QUERY_CHARS = 256
+
+/**
+ * 构建带白名单参数的服务页 -> 首页估算器/定金表单深链（纯相对路径，零多余请求）。
+ */
+export function buildEstimatorDeepLink({
+  projectTypeId = 'ai-agent',
+  moduleIds = [],
+  urgencyId = 'standard',
+  target = 'estimator',
+} = {}) {
+  const safeType = TYPE_MAP.has(projectTypeId) ? projectTypeId : ESTIMATOR_PROJECT_TYPES[0].id
+  const safeUrgency = URGENCY_MAP.has(urgencyId) ? urgencyId : 'standard'
+  const safeTarget = VALID_TARGETS.has(target) ? target : 'estimator'
+
+  const seen = new Set()
+  const safeModules = []
+  if (Array.isArray(moduleIds)) {
+    for (const id of moduleIds) {
+      if (typeof id !== 'string' || seen.has(id) || !MODULE_MAP.has(id)) continue
+      seen.add(id)
+      safeModules.push(id)
+    }
+  }
+
+  const params = new URLSearchParams()
+  params.set('est_type', safeType)
+  if (safeModules.length > 0) params.set('est_mods', safeModules.join(','))
+  if (safeUrgency !== 'standard') params.set('est_urgency', safeUrgency)
+  return `/?${params.toString()}#${safeTarget}`
+}
+
+/**
+ * 解析并按严格白名单校验来自 URL 的估算器预填参数，未知或超长参数安全回退。
+ */
+export function parseEstimatorDeepLink(rawSearch = '') {
+  const fallback = {
+    hasPreset: false,
+    projectTypeId: ESTIMATOR_PROJECT_TYPES[0].id,
+    moduleIds: [],
+    urgencyId: 'standard',
+  }
+  if (!rawSearch) return fallback
+
+  let params
+  if (rawSearch instanceof URLSearchParams) {
+    params = rawSearch
+  } else if (typeof rawSearch === 'string') {
+    const trimmed = rawSearch.trim()
+    if (!trimmed || trimmed.length > MAX_DEEP_LINK_QUERY_CHARS) return fallback
+    params = new URLSearchParams(trimmed.startsWith('?') ? trimmed.slice(1) : trimmed)
+  } else {
+    return fallback
+  }
+
+  const rawType = params.get('est_type')
+  const rawMods = params.get('est_mods')
+  const rawUrgency = params.get('est_urgency')
+
+  const validType = rawType && TYPE_MAP.has(rawType) ? rawType : null
+  const validUrgency = rawUrgency && URGENCY_MAP.has(rawUrgency) ? rawUrgency : null
+
+  const seen = new Set()
+  const validModules = []
+  if (rawMods) {
+    for (const part of rawMods.split(',')) {
+      const id = part.trim()
+      if (!id || seen.has(id) || !MODULE_MAP.has(id)) continue
+      seen.add(id)
+      validModules.push(id)
+    }
+  }
+
+  const hasPreset = Boolean(validType || validModules.length > 0 || validUrgency)
+  if (!hasPreset) return fallback
+
+  return {
+    hasPreset: true,
+    projectTypeId: validType ?? ESTIMATOR_PROJECT_TYPES[0].id,
+    moduleIds: validModules,
+    urgencyId: validUrgency ?? 'standard',
+  }
+}
 
 function roundTo500(value) {
   return Math.max(500, Math.round(value / 500) * 500)

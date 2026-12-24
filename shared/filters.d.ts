@@ -13,6 +13,8 @@ export interface AdminOrderLike {
   trade_no?: string | null
   status: string
   status_label?: string
+  amount?: string | number
+  created_at?: string | null
   subject?: string
   buyer?: {
     name?: string
@@ -22,6 +24,9 @@ export interface AdminOrderLike {
   }
 }
 
+export type AdminOrderSortKey = 'newest' | 'oldest' | 'amount_desc' | 'amount_asc' | 'status'
+export declare const ADMIN_ORDER_SORT_KEYS: readonly AdminOrderSortKey[]
+
 export declare function extractCaseKinds(cases: readonly CaseLike[]): string[]
 export declare function filterCases<T extends CaseLike>(
   cases: readonly T[],
@@ -30,4 +35,8 @@ export declare function filterCases<T extends CaseLike>(
 export declare function filterAdminOrders<T extends AdminOrderLike>(
   orders: readonly T[],
   options?: { status?: string; query?: string },
+): T[]
+export declare function sortAdminOrders<T extends AdminOrderLike>(
+  orders: readonly T[],
+  sortKey?: AdminOrderSortKey | string,
 ): T[]

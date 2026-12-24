@@ -4,14 +4,18 @@ import {
   ESTIMATOR_MODULES,
   ESTIMATOR_PROJECT_TYPES,
   MAX_ESTIMATE_SUMMARY_CHARS,
+  buildEstimatorDeepLink,
   calculateProjectEstimate,
   formatBudgetRange,
+  parseEstimatorDeepLink,
 } from '../shared/estimator.js'
 import {
+  ADMIN_ORDER_SORT_KEYS,
   MAX_FILTER_QUERY_CHARS,
   extractCaseKinds,
   filterAdminOrders,
   filterCases,
+  sortAdminOrders,
 } from '../shared/filters.js'
 import {
   MAX_CSV_EXPORT_ROWS,
@@ -181,6 +185,36 @@ describe('interactive project scope & timeline estimator', () => {
     assert.equal(est.urgencyId, 'standard')
     assert.deepEqual(est.moduleIds, [])
   })
+
+  it('builds and parses strictly whitelisted service-to-estimator deep links while rejecting tampered params', () => {
+    const url = buildEstimatorDeepLink({
+      projectTypeId: 'admin-ops',
+      moduleIds: ['auth-rbac', 'ops-deploy', 'auth-rbac', '<script>'],
+      urgencyId: 'fast',
+      target: 'estimator',
+    })
+    assert.equal(url, '/?est_type=admin-ops&est_mods=auth-rbac%2Cops-deploy&est_urgency=fast#estimator')
+
+    const parsed = parseEstimatorDeepLink(url.split('?')[1].split('#')[0])
+    assert.deepEqual(parsed, {
+      hasPreset: true,
+      projectTypeId: 'admin-ops',
+      moduleIds: ['auth-rbac', 'ops-deploy'],
+      urgencyId: 'fast',
+    })
+
+    // Unknown target & unknown IDs fall back cleanly without injecting invalid values
+    const sanitizedUrl = buildEstimatorDeepLink({
+      projectTypeId: 'evil-type',
+      moduleIds: ['bad-mod'],
+      urgencyId: 'bad-urg',
+      target: 'javascript:alert(1)',
+    })
+    assert.equal(sanitizedUrl, '/?est_type=ai-agent#estimator')
+
+    assert.equal(parseEstimatorDeepLink('?est_type=unknown&est_mods=nope&est_urgency=nope').hasPreset, false)
+    assert.equal(parseEstimatorDeepLink(`?est_type=${'a'.repeat(300)}`).hasPreset, false)
+  })
 })
 
 describe('case-study & admin order filter helpers', () => {
@@ -240,5 +274,50 @@ describe('case-study & admin order filter helpers', () => {
     assert.equal(filterAdminOrders(orders, { query: '管理系统 云原生' }).length, 1)
     assert.equal(filterAdminOrders(orders, { query: 'ai 智能体' }).length, 1)
     assert.equal(filterAdminOrders(orders, { status: 'PAID', query: '云原生' }).length, 0)
+  })
+
+  it('sorts admin orders deterministically across all 5 sort keys without mutating input', () => {
+    assert.deepEqual(ADMIN_ORDER_SORT_KEYS, ['newest', 'oldest', 'amount_desc', 'amount_asc', 'status'])
+    const sample = [
+      { out_trade_no: 'SM003', status: 'PENDING', amount: '5.00', created_at: '2026-12-24T09:00:00.000Z' },
+      { out_trade_no: 'SM001', status: 'PAID', amount: '15.00', created_at: '2026-12-24T11:00:00.000Z' },
+      { out_trade_no: 'SM002', status: 'CLOSED', amount: '5.00', created_at: '2026-12-24T09:00:00.000Z' },
+      { out_trade_no: 'SM004', status: 'REFUNDED', amount: '8.50', created_at: null },
+    ]
+    const originalIds = sample.map((o) => o.out_trade_no)
+
+    // newest: valid dates desc, tie-break by out_trade_no asc, invalid/null dates last
+    assert.deepEqual(
+      sortAdminOrders(sample, 'newest').map((o) => o.out_trade_no),
+      ['SM001', 'SM002', 'SM003', 'SM004'],
+    )
+    // oldest: valid dates asc, tie-break by out_trade_no asc, invalid/null dates last
+    assert.deepEqual(
+      sortAdminOrders(sample, 'oldest').map((o) => o.out_trade_no),
+      ['SM002', 'SM003', 'SM001', 'SM004'],
+    )
+    // amount_desc & amount_asc with deterministic tie-break on SM002 vs SM003
+    assert.deepEqual(
+      sortAdminOrders(sample, 'amount_desc').map((o) => o.out_trade_no),
+      ['SM001', 'SM004', 'SM002', 'SM003'],
+    )
+    assert.deepEqual(
+      sortAdminOrders(sample, 'amount_asc').map((o) => o.out_trade_no),
+      ['SM002', 'SM003', 'SM004', 'SM001'],
+    )
+    // status rank: PAID -> PENDING -> REFUNDED -> CLOSED
+    assert.deepEqual(
+      sortAdminOrders(sample, 'status').map((o) => o.out_trade_no),
+      ['SM001', 'SM003', 'SM004', 'SM002'],
+    )
+    // Unknown sort key falls back to newest; input array not mutated
+    assert.deepEqual(
+      sortAdminOrders(sample, 'unknown_key').map((o) => o.out_trade_no),
+      ['SM001', 'SM002', 'SM003', 'SM004'],
+    )
+    assert.deepEqual(
+      sample.map((o) => o.out_trade_no),
+      originalIds,
+    )
   })
 })

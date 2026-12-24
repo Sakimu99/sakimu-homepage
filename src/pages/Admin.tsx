@@ -4,6 +4,8 @@ import { Link } from 'react-router'
 import {
   ArrowLeft,
   Ban,
+  Check,
+  Copy,
   Download,
   Eye,
   FileSpreadsheet,
@@ -34,7 +36,12 @@ import {
   type AdminStats,
 } from '@/lib/pay'
 import { usePageMeta } from '@/hooks/usePageMeta'
-import { filterAdminOrders, MAX_FILTER_QUERY_CHARS } from '../../shared/filters.js'
+import {
+  filterAdminOrders,
+  MAX_FILTER_QUERY_CHARS,
+  sortAdminOrders,
+  type AdminOrderSortKey,
+} from '../../shared/filters.js'
 
 const TOKEN_KEY = 'sakimu.admin.token'
 
@@ -71,6 +78,39 @@ const STATUS_OPTIONS = [
   { value: 'REFUNDED', label: '已退款' },
   { value: 'CLOSED', label: '已关闭' },
 ]
+
+const SORT_OPTIONS: { value: AdminOrderSortKey; label: string }[] = [
+  { value: 'newest', label: '最新创建' },
+  { value: 'oldest', label: '最早创建' },
+  { value: 'amount_desc', label: '金额从高到低' },
+  { value: 'amount_asc', label: '金额从低到高' },
+  { value: 'status', label: '按状态分组' },
+]
+
+async function copyTextSafe(text: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      await navigator.clipboard.writeText(text)
+      return true
+    }
+  } catch {
+    /* 降级到 textarea 复制 */
+  }
+  try {
+    const el = document.createElement('textarea')
+    el.value = text
+    el.setAttribute('readonly', '')
+    el.style.position = 'fixed'
+    el.style.opacity = '0'
+    document.body.appendChild(el)
+    el.select()
+    const ok = document.execCommand('copy')
+    el.remove()
+    return ok
+  } catch {
+    return false
+  }
+}
 
 function formatTime(iso: string | null) {
   if (!iso) return '—'
@@ -109,8 +149,11 @@ export default function Admin() {
   const [orders, setOrders] = useState<AdminOrder[]>([])
   const [stats, setStats] = useState<AdminStats | null>(null)
   const [status, setStatus] = useState('')
+  const [sortKey, setSortKey] = useState<AdminOrderSortKey>('newest')
   const [searchQuery, setSearchQuery] = useState('')
   const [detailOrder, setDetailOrder] = useState<AdminOrder | null>(null)
+  const [copiedOrderNo, setCopiedOrderNo] = useState('')
+  const copyTimerRef = useRef<number | undefined>(undefined)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
@@ -165,8 +208,24 @@ export default function Admin() {
   useEffect(() => {
     return () => {
       actionControllerRef.current?.abort()
+      if (copyTimerRef.current !== undefined) window.clearTimeout(copyTimerRef.current)
     }
   }, [])
+
+  async function handleCopyOrderNo(orderNo: string) {
+    const ok = await copyTextSafe(orderNo)
+    if (!ok) {
+      setError('无法自动复制订单号，请手动选中复制')
+      return
+    }
+    setCopiedOrderNo(orderNo)
+    setNotice(`已复制订单号 ${orderNo}`)
+    if (copyTimerRef.current !== undefined) window.clearTimeout(copyTimerRef.current)
+    copyTimerRef.current = window.setTimeout(() => {
+      setCopiedOrderNo('')
+      copyTimerRef.current = undefined
+    }, 2200)
+  }
 
   function handleLogin(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -313,8 +372,8 @@ export default function Admin() {
   }
 
   const filteredOrders = useMemo(
-    () => filterAdminOrders(orders, { query: searchQuery }),
-    [orders, searchQuery],
+    () => sortAdminOrders(filterAdminOrders(orders, { query: searchQuery }), sortKey),
+    [orders, searchQuery, sortKey],
   )
 
   return (
@@ -383,6 +442,20 @@ export default function Admin() {
                 {STATUS_OPTIONS.map((option) => (
                   <option key={option.value} value={option.value}>
                     {option.label}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                aria-label="按维度排序订单"
+                data-admin-sort
+                value={sortKey}
+                onChange={(event) => setSortKey(event.target.value as AdminOrderSortKey)}
+                className="rounded-2xl border border-pink-100 bg-white px-4 py-2.5 text-sm text-[#2e3060] outline-none focus:border-[#f27dab]"
+              >
+                {SORT_OPTIONS.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    排序：{option.label}
                   </option>
                 ))}
               </select>
@@ -570,8 +643,24 @@ export default function Admin() {
                     return (
                       <tr key={order.out_trade_no} className="border-t border-pink-50 align-top">
                         <td className="px-4 py-4">
-                          <div className="font-mono text-xs font-semibold text-[#2e3060]">
-                            {order.out_trade_no}
+                          <div className="flex items-center gap-1.5">
+                            <span className="font-mono text-xs font-semibold text-[#2e3060]">
+                              {order.out_trade_no}
+                            </span>
+                            <button
+                              type="button"
+                              data-copy-order-no={order.out_trade_no}
+                              aria-label={copiedOrderNo === order.out_trade_no ? `已复制订单号 ${order.out_trade_no}` : `复制订单号 ${order.out_trade_no}`}
+                              onClick={() => void handleCopyOrderNo(order.out_trade_no)}
+                              className="inline-flex items-center gap-0.5 rounded-lg border border-pink-100 bg-[#fffafc] px-1.5 py-0.5 text-[10px] font-semibold text-[#8b8fd0] transition-colors hover:border-[#f27dab] hover:text-[#e2548f]"
+                            >
+                              {copiedOrderNo === order.out_trade_no ? (
+                                <Check className="h-3 w-3 text-emerald-600" aria-hidden="true" />
+                              ) : (
+                                <Copy className="h-3 w-3" aria-hidden="true" />
+                              )}
+                              <span>{copiedOrderNo === order.out_trade_no ? '已复制' : '复制'}</span>
+                            </button>
                           </div>
                           <div className="mt-1 text-[11px] text-[#b8bad8]">
                             创建 {formatTime(order.created_at)}
@@ -695,8 +784,24 @@ export default function Admin() {
         <DialogContent className="max-h-[85vh] overflow-y-auto rounded-3xl sm:max-w-lg">
           <DialogHeader>
             <DialogTitle className="text-[#2e3060]">订单详情</DialogTitle>
-            <DialogDescription className="font-mono text-xs text-[#8b8fd0]">
-              {detailOrder?.out_trade_no}
+            <DialogDescription className="flex flex-wrap items-center gap-2 font-mono text-xs text-[#8b8fd0]">
+              <span>{detailOrder?.out_trade_no}</span>
+              {detailOrder && (
+                <button
+                  type="button"
+                  data-drawer-copy-order-no={detailOrder.out_trade_no}
+                  aria-live="polite"
+                  onClick={() => void handleCopyOrderNo(detailOrder.out_trade_no)}
+                  className="inline-flex items-center gap-1 rounded-full border border-pink-200 bg-[#fffafc] px-2.5 py-0.5 font-sans text-[11px] font-semibold text-[#e2548f] transition-colors hover:bg-pink-50"
+                >
+                  {copiedOrderNo === detailOrder.out_trade_no ? (
+                    <Check className="h-3 w-3 text-emerald-600" aria-hidden="true" />
+                  ) : (
+                    <Copy className="h-3 w-3" aria-hidden="true" />
+                  )}
+                  <span>{copiedOrderNo === detailOrder.out_trade_no ? '已复制单号' : '复制单号'}</span>
+                </button>
+              )}
             </DialogDescription>
           </DialogHeader>
 

@@ -1,13 +1,17 @@
+import { useState } from 'react'
 import { Link } from 'react-router'
-import { ArrowRight, BadgeCheck, Check, Clock3, FileCode2, Flower2, Mail, MapPin, Receipt } from 'lucide-react'
+import { ArrowRight, BadgeCheck, Calculator, Check, Clock3, FileCode2, Flower2, Layers, Mail, MapPin, Receipt } from 'lucide-react'
 import PageShell from '@/components/PageShell'
 import { usePageMeta } from '@/hooks/usePageMeta'
-import { ADDONS, PRICING_NOTES, SERVICES } from '@/data/services'
+import { ADDONS, PRICING_NOTES, SERVICE_COMPARISON_PACKAGES, SERVICES } from '@/data/services'
 import { COMPANY } from '@/data/legal'
+import { buildEstimatorDeepLink } from '../../shared/estimator.js'
 
 const SCOPE = ['网站建设', '小程序开发', 'Web 应用 / 管理系统', 'AI 应用', '移动应用', 'UI 设计']
 
 export default function Services() {
+  const [highlightedPkgId, setHighlightedPkgId] = useState<string>(SERVICE_COMPARISON_PACKAGES[2].id)
+
   usePageMeta({
     title: '服务与报价 · 咲梦信息科技工作室',
     description:
@@ -119,15 +123,117 @@ export default function Services() {
                   </p>
                 </div>
 
-                <Link
-                  to="/#deposit"
-                  className="mt-5 inline-flex items-center gap-1.5 text-sm font-bold text-[#e2548f] hover:underline"
-                >
-                  按这个方向预定
-                  <ArrowRight className="h-3.5 w-3.5" />
-                </Link>
+                <div className="mt-5 flex flex-wrap items-center gap-4">
+                  <Link
+                    to={buildEstimatorDeepLink({ ...service.estimatorPreset, target: 'estimator' })}
+                    className="inline-flex items-center gap-1.5 text-sm font-bold text-[#e2548f] hover:underline"
+                  >
+                    <Calculator className="h-3.5 w-3.5" aria-hidden="true" />
+                    按这个方向估算
+                    <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                  </Link>
+                  <Link
+                    to="/#deposit"
+                    className="inline-flex items-center gap-1 text-xs font-semibold text-[#8b8fd0] hover:text-[#2e3060]"
+                  >
+                    直接付 ¥5 锁档期
+                  </Link>
+                </div>
               </article>
             ))}
+          </div>
+        </div>
+      </section>
+
+      {/* 方案与交付物对比矩阵 */}
+      <section id="comparison" aria-labelledby="comparison-heading" className="py-14">
+        <div className="mx-auto max-w-6xl px-4">
+          <div className="reveal flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+            <div>
+              <span className="inline-flex items-center gap-1.5 text-xs font-bold tracking-[0.3em] text-[#f27dab]">
+                <Layers className="h-3.5 w-3.5" aria-hidden="true" />
+                COMPARE PACKAGES
+              </span>
+              <h2 id="comparison-heading" className="mt-3 text-2xl font-black text-[#2e3060] sm:text-3xl">
+                常见方案与交付物对比矩阵
+              </h2>
+              <p className="mt-2 text-sm text-[#6b6e9e]">
+                按业务形态快速对比交付物、周期与参考区间，点击任意方案即可零请求带入首页估算器继续微调。
+              </p>
+            </div>
+
+            <div className="flex flex-wrap gap-2" role="group" aria-label="高亮对比方案">
+              {SERVICE_COMPARISON_PACKAGES.map((pkg) => {
+                const active = pkg.id === highlightedPkgId
+                return (
+                  <button
+                    key={pkg.id}
+                    type="button"
+                    data-compare-pkg={pkg.id}
+                    aria-pressed={active}
+                    onClick={() => setHighlightedPkgId(pkg.id)}
+                    className={`rounded-full border px-3.5 py-1.5 text-xs font-bold transition-colors ${
+                      active
+                        ? 'border-[#e2548f] bg-[#fff0f6] text-[#e2548f]'
+                        : 'border-pink-100 bg-white text-[#6b6e9e] hover:border-[#f27dab]'
+                    }`}
+                  >
+                    {pkg.name}
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+
+          <div className="mt-6 overflow-x-auto rounded-[1.75rem] border border-pink-100 bg-white shadow-sm">
+            <table className="w-full min-w-[760px] text-left text-xs sm:text-sm">
+              <thead className="bg-[#fff7fa] text-xs text-[#8b8fd0]">
+                <tr>
+                  <th className="px-5 py-3.5 font-bold">推荐方案</th>
+                  <th className="px-5 py-3.5 font-bold">适用场景</th>
+                  <th className="px-5 py-3.5 font-bold">核心交付物</th>
+                  <th className="px-5 py-3.5 font-bold whitespace-nowrap">典型周期</th>
+                  <th className="px-5 py-3.5 font-bold">保障与移交</th>
+                  <th className="px-5 py-3.5 font-bold whitespace-nowrap">参考区间</th>
+                  <th className="px-5 py-3.5 font-bold whitespace-nowrap">快速估算</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-pink-50">
+                {SERVICE_COMPARISON_PACKAGES.map((pkg) => {
+                  const active = pkg.id === highlightedPkgId
+                  return (
+                    <tr
+                      key={pkg.id}
+                      data-compare-row={pkg.id}
+                      data-highlighted={active ? 'true' : 'false'}
+                      className={active ? 'bg-[#fff7fb]' : 'hover:bg-[#fffafc]'}
+                    >
+                      <td className="px-5 py-4 align-top">
+                        <div className="font-black text-[#2e3060] whitespace-nowrap">{pkg.name}</div>
+                        <span className="mt-1 inline-block rounded-full bg-pink-50 px-2 py-0.5 text-[11px] font-bold text-[#e2548f]">
+                          {pkg.badge}
+                        </span>
+                      </td>
+                      <td className="px-5 py-4 align-top text-xs leading-relaxed text-[#6b6e9e]">{pkg.audience}</td>
+                      <td className="px-5 py-4 align-top text-xs leading-relaxed text-[#4b4e9b]">{pkg.deliverables}</td>
+                      <td className="px-5 py-4 align-top text-xs font-semibold text-[#2e3060] whitespace-nowrap">{pkg.cycle}</td>
+                      <td className="px-5 py-4 align-top text-xs leading-relaxed text-[#6b6e9e]">{pkg.support}</td>
+                      <td className="px-5 py-4 align-top font-black text-[#e2548f] whitespace-nowrap">{pkg.priceRange}</td>
+                      <td className="px-5 py-4 align-top whitespace-nowrap">
+                        <Link
+                          to={buildEstimatorDeepLink({ ...pkg.estimatorPreset, target: 'estimator' })}
+                          data-service-estimate={pkg.id}
+                          className="inline-flex items-center gap-1 rounded-full bg-gradient-to-r from-[#f27dab] to-[#8b5fbf] px-3.5 py-1.5 text-xs font-bold text-white shadow-sm transition-opacity hover:opacity-95"
+                        >
+                          按此方案估算
+                          <ArrowRight className="h-3 w-3" aria-hidden="true" />
+                        </Link>
+                      </td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
           </div>
         </div>
       </section>
