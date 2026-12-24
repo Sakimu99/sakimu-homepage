@@ -1,14 +1,16 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { Link } from 'react-router'
 import {
   ArrowLeft,
   Ban,
   Download,
+  Eye,
   FileSpreadsheet,
   Loader2,
   LogOut,
   RefreshCw,
+  RotateCcw,
   Search,
   Undo2,
   Wallet,
@@ -32,6 +34,7 @@ import {
   type AdminStats,
 } from '@/lib/pay'
 import { usePageMeta } from '@/hooks/usePageMeta'
+import { filterAdminOrders, MAX_FILTER_QUERY_CHARS } from '../../shared/filters.js'
 
 const TOKEN_KEY = 'sakimu.admin.token'
 
@@ -106,6 +109,8 @@ export default function Admin() {
   const [orders, setOrders] = useState<AdminOrder[]>([])
   const [stats, setStats] = useState<AdminStats | null>(null)
   const [status, setStatus] = useState('')
+  const [searchQuery, setSearchQuery] = useState('')
+  const [detailOrder, setDetailOrder] = useState<AdminOrder | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
@@ -185,6 +190,8 @@ export default function Admin() {
     setToken('')
     setOrders([])
     setStats(null)
+    setSearchQuery('')
+    setDetailOrder(null)
     setBillUrl('')
     setNotice('')
     setError('')
@@ -305,6 +312,11 @@ export default function Admin() {
     }
   }
 
+  const filteredOrders = useMemo(
+    () => filterAdminOrders(orders, { query: searchQuery }),
+    [orders, searchQuery],
+  )
+
   return (
     <main className="min-h-screen bg-[#faf7fc]">
       <div className="mx-auto max-w-6xl px-4 py-10">
@@ -385,6 +397,36 @@ export default function Admin() {
                 刷新
               </button>
 
+              <div className="relative flex-1 min-w-[200px] sm:max-w-xs">
+                <label htmlFor="admin-order-search" className="sr-only">
+                  检索订单号、客户、项目类型或备注
+                </label>
+                <Search
+                  className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#b8bad8]"
+                  aria-hidden="true"
+                />
+                <input
+                  id="admin-order-search"
+                  type="search"
+                  maxLength={MAX_FILTER_QUERY_CHARS}
+                  value={searchQuery}
+                  onChange={(event) => setSearchQuery(event.target.value)}
+                  placeholder="检索订单号 / 项目类型 / 备注"
+                  className="w-full rounded-2xl border border-pink-100 bg-white py-2.5 pl-9 pr-3 text-sm text-[#2e3060] outline-none placeholder:text-[#b8bad8] focus:border-[#f27dab]"
+                />
+              </div>
+
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  className="inline-flex items-center gap-1 rounded-2xl border border-[#e8dff0] px-3 py-2.5 text-xs font-semibold text-[#8b8fd0] transition-colors hover:border-[#f27dab] hover:text-[#e2548f]"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                  清空检索
+                </button>
+              )}
+
               <div className="ml-auto flex flex-wrap items-center gap-2">
                 <input
                   type="date"
@@ -428,6 +470,31 @@ export default function Admin() {
                   退出
                 </button>
               </div>
+            </div>
+
+            <div className="mt-3 flex flex-wrap items-center gap-2" role="group" aria-label="快捷订单状态过滤">
+              {STATUS_OPTIONS.map((option) => {
+                const active = status === option.value
+                return (
+                  <button
+                    key={option.value || 'ALL'}
+                    type="button"
+                    data-admin-status={option.value}
+                    aria-pressed={active}
+                    onClick={() => setStatus(option.value)}
+                    className={`rounded-full border px-3 py-1 text-xs font-semibold transition-colors ${
+                      active
+                        ? 'border-[#e2548f] bg-[#fff0f6] text-[#e2548f]'
+                        : 'border-pink-100 bg-white text-[#6b6e9e] hover:border-[#f27dab]'
+                    }`}
+                  >
+                    {option.label}
+                  </button>
+                )
+              })}
+              <span role="status" aria-live="polite" data-admin-match-count className="ml-auto text-xs text-[#8b8fd0]">
+                当前显示 {filteredOrders.length} / {orders.length} 条
+              </span>
             </div>
 
             {stats && (
@@ -490,14 +557,14 @@ export default function Admin() {
                   </tr>
                 </thead>
                 <tbody>
-                  {orders.length === 0 && (
+                  {filteredOrders.length === 0 && (
                     <tr>
                       <td colSpan={5} role="status" aria-live="polite" className="px-4 py-10 text-center text-xs text-[#b8bad8]">
-                        {loading ? '加载中…' : '还没有订单'}
+                        {loading ? '加载中…' : orders.length > 0 ? '没有匹配当前检索条件的订单' : '还没有订单'}
                       </td>
                     </tr>
                   )}
-                  {orders.map((order) => {
+                  {filteredOrders.map((order) => {
                     const closable = order.status === 'PENDING'
                     const refundable = order.status === 'PAID' || order.status === 'PARTIALLY_REFUNDED'
                     return (
@@ -545,6 +612,16 @@ export default function Admin() {
                         </td>
                         <td className="px-4 py-4">
                           <div className="flex flex-wrap gap-2">
+                            <button
+                              type="button"
+                              data-order-detail={order.out_trade_no}
+                              onClick={() => setDetailOrder(order)}
+                              className="inline-flex items-center gap-1 rounded-xl border border-[#e8dff0] px-2.5 py-1.5 text-[11px] font-semibold text-[#2e3060] transition-colors hover:border-[#f27dab] hover:text-[#e2548f]"
+                            >
+                              <Eye className="h-3 w-3" aria-hidden="true" />
+                              详情
+                            </button>
+
                             <button
                               type="button"
                               onClick={() =>
@@ -608,6 +685,114 @@ export default function Admin() {
           </>
         )}
       </div>
+
+      <Dialog
+        open={Boolean(detailOrder)}
+        onOpenChange={(open) => {
+          if (!open) setDetailOrder(null)
+        }}
+      >
+        <DialogContent className="max-h-[85vh] overflow-y-auto rounded-3xl sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle className="text-[#2e3060]">订单详情</DialogTitle>
+            <DialogDescription className="font-mono text-xs text-[#8b8fd0]">
+              {detailOrder?.out_trade_no}
+            </DialogDescription>
+          </DialogHeader>
+
+          {detailOrder && (
+            <div className="space-y-4 text-xs text-[#4b4e9b]">
+              <dl className="grid grid-cols-2 gap-2 rounded-2xl bg-[#fffafc] p-4">
+                <div>
+                  <dt className="text-[11px] text-[#8b8fd0]">状态</dt>
+                  <dd className="mt-0.5 font-bold text-[#2e3060]">
+                    {detailOrder.status_label} ({detailOrder.status})
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-[11px] text-[#8b8fd0]">定金金额 / 已退</dt>
+                  <dd className="mt-0.5 font-bold text-[#e2548f]">
+                    ¥{detailOrder.amount} / ¥{detailOrder.refunded_amount}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-[11px] text-[#8b8fd0]">创建时间</dt>
+                  <dd className="mt-0.5 font-medium text-[#2e3060]">{formatTime(detailOrder.created_at)}</dd>
+                </div>
+                <div>
+                  <dt className="text-[11px] text-[#8b8fd0]">支付时间</dt>
+                  <dd className="mt-0.5 font-medium text-[#2e3060]">{formatTime(detailOrder.paid_at)}</dd>
+                </div>
+                <div className="col-span-2">
+                  <dt className="text-[11px] text-[#8b8fd0]">支付宝交易号</dt>
+                  <dd className="mt-0.5 break-all font-mono text-[#2e3060]">{detailOrder.trade_no || '—'}</dd>
+                </div>
+              </dl>
+
+              <div className="rounded-2xl border border-pink-100 bg-white p-4">
+                <h3 className="text-xs font-black text-[#2e3060]">客户与需求</h3>
+                <dl className="mt-2 space-y-1.5">
+                  <div className="flex justify-between gap-3">
+                    <dt className="text-[#8b8fd0]">称呼</dt>
+                    <dd className="font-semibold text-[#2e3060]">{detailOrder.buyer?.name || '—'}</dd>
+                  </div>
+                  <div className="flex justify-between gap-3">
+                    <dt className="text-[#8b8fd0]">联系方式</dt>
+                    <dd className="break-all font-semibold text-[#2e3060]">{detailOrder.buyer?.contact || '—'}</dd>
+                  </div>
+                  <div className="flex justify-between gap-3">
+                    <dt className="text-[#8b8fd0]">项目类型</dt>
+                    <dd className="font-semibold text-[#2e3060]">{detailOrder.buyer?.type || '—'}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-[#8b8fd0]">需求简述</dt>
+                    <dd className="mt-1 whitespace-pre-wrap break-words rounded-xl bg-[#faf7fc] p-2.5 text-[#2e3060]">
+                      {detailOrder.buyer?.remark || '（未填写）'}
+                    </dd>
+                  </div>
+                </dl>
+              </div>
+
+              {detailOrder.refunds.length > 0 && (
+                <div className="rounded-2xl border border-purple-100 bg-purple-50/40 p-4">
+                  <h3 className="text-xs font-black text-[#2e3060]">退款记录</h3>
+                  <ul className="mt-2 space-y-1.5">
+                    {detailOrder.refunds.map((ref) => (
+                      <li key={ref.out_request_no} className="rounded-xl bg-white p-2.5">
+                        <div className="font-mono font-semibold text-[#2e3060]">
+                          {ref.out_request_no} · ¥{ref.amount}
+                        </div>
+                        <div className="mt-0.5 text-[11px] text-[#8b8fd0]">
+                          {formatTime(ref.refunded_at)} · {ref.reason}
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              <div className="rounded-2xl border border-pink-100 bg-white p-4">
+                <h3 className="text-xs font-black text-[#2e3060]">审计事件时间线</h3>
+                {detailOrder.events.length === 0 ? (
+                  <p className="mt-2 text-[#b8bad8]">暂无事件记录</p>
+                ) : (
+                  <ol className="mt-2 space-y-2">
+                    {detailOrder.events.map((evt, idx) => (
+                      <li key={`${evt.at}-${idx}`} className="rounded-xl bg-[#faf7fc] px-3 py-2">
+                        <div className="flex items-center justify-between gap-2 text-[11px] text-[#8b8fd0]">
+                          <span className="font-mono font-semibold text-[#4b4e9b]">{evt.type}</span>
+                          <span>{formatTime(evt.at)}</span>
+                        </div>
+                        <div className="mt-0.5 text-[#2e3060]">{evt.message}</div>
+                      </li>
+                    ))}
+                  </ol>
+                )}
+              </div>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
 
       <Dialog
         open={Boolean(refundTarget)}

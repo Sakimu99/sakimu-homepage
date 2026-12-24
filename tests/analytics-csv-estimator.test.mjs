@@ -8,6 +8,12 @@ import {
   formatBudgetRange,
 } from '../shared/estimator.js'
 import {
+  MAX_FILTER_QUERY_CHARS,
+  extractCaseKinds,
+  filterAdminOrders,
+  filterCases,
+} from '../shared/filters.js'
+import {
   MAX_CSV_EXPORT_ROWS,
   buildOrdersCsv,
   enrichAdminStats,
@@ -174,5 +180,65 @@ describe('interactive project scope & timeline estimator', () => {
     assert.equal(est.projectTypeId, 'ai-agent')
     assert.equal(est.urgencyId, 'standard')
     assert.deepEqual(est.moduleIds, [])
+  })
+})
+
+describe('case-study & admin order filter helpers', () => {
+  const sampleCases = [
+    {
+      name: '咲梦工作室官网',
+      kind: '品牌站点',
+      summary: 'React 19 官网与定金系统',
+      highlights: ['多页面结构'],
+      stack: ['React 19', 'Cloudflare Pages'],
+    },
+    {
+      name: '在线支付与订单后台',
+      kind: '支付模块',
+      summary: '双通道支付宝定金',
+      highlights: ['RSA2 验签'],
+      stack: ['Node.js', 'KV'],
+    },
+    {
+      name: 'AI 知识库问答样例',
+      kind: 'AI 应用',
+      summary: '检索增强问答助手',
+      highlights: ['原文出处回溯'],
+      stack: ['RAG', 'Function Calling'],
+    },
+  ]
+
+  it('extracts unique case kinds and filters by kind + case-insensitive multi-token query', () => {
+    assert.deepEqual(extractCaseKinds(sampleCases), ['品牌站点', '支付模块', 'AI 应用'])
+    assert.equal(filterCases(sampleCases, { kind: 'AI 应用' }).length, 1)
+    assert.equal(filterCases(sampleCases, { query: 'rag 出处' }).length, 1)
+    assert.equal(filterCases(sampleCases, { kind: '支付模块', query: 'kv rsa2' }).length, 1)
+    assert.equal(filterCases(sampleCases, { kind: 'AI 应用', query: 'kv' }).length, 0)
+    assert.equal(filterCases(sampleCases, { query: 'x'.repeat(MAX_FILTER_QUERY_CHARS + 50) }).length, 0)
+  })
+
+  it('filters admin orders by status and keyword across order no, project type, buyer, and remark', () => {
+    const orders = [
+      {
+        out_trade_no: 'SM202612240001',
+        trade_no: '202612249901',
+        status: 'PAID',
+        status_label: '已支付',
+        buyer: { name: '小林', contact: '13800001111', type: 'AI 应用', remark: '[估算] 智能体' },
+      },
+      {
+        out_trade_no: 'SM202612240002',
+        trade_no: null,
+        status: 'PENDING',
+        status_label: '待支付',
+        buyer: { name: '阿明', contact: '13900002222', type: '管理系统', remark: '云原生监控' },
+      },
+    ]
+
+    assert.equal(filterAdminOrders(orders, { status: 'PAID' }).length, 1)
+    assert.equal(filterAdminOrders(orders, { query: 'SM202612240002' }).length, 1)
+    assert.equal(filterAdminOrders(orders, { query: '管理系统 云原生' }).length, 1)
+    assert.equal(filterAdminOrders(orders, { query: 'ai 智能体' }).length, 1)
+    assert.equal(filterAdminOrders(orders, { status: 'PAID', query: '云原生' }).length, 0)
   })
 })

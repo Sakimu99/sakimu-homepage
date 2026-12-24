@@ -241,6 +241,25 @@ async function runWithNodePlaywright(chromium, origin) {
           const copyBtnCount = await page.locator('button[type="button"][aria-live="polite"]').count()
           if (copyBtnCount < 1) failures.push('/contact copy button missing aria-live="polite"')
         }
+        if (spec.path === '/cases') {
+          await page.click('[data-case-kind="AI 应用"]')
+          if ((await page.locator('[data-case-card]').count()) !== 1) {
+            failures.push(`${vpName} /cases kind filter did not narrow to 1 card`)
+          }
+          await page.click('[data-case-kind=""]')
+          await page.fill('#cases-search', 'KV')
+          if ((await page.locator('[data-case-card]').count()) !== 1) {
+            failures.push(`${vpName} /cases search filter did not narrow to 1 card for KV`)
+          }
+          await page.fill('#cases-search', 'zzzznomatch999')
+          if ((await page.locator('[data-case-card]').count()) !== 0) {
+            failures.push(`${vpName} /cases unmatched search should show 0 cards`)
+          }
+          await page.click('[data-cases-empty-reset]')
+          if ((await page.locator('[data-case-card]').count()) !== 3) {
+            failures.push(`${vpName} /cases empty-state reset did not restore 3 cards`)
+          }
+        }
 
         checks += 1
         const errs = []
@@ -368,6 +387,18 @@ async function runWithNodePlaywright(chromium, origin) {
       failures.push(`e2e: admin CSV export response invalid: status=${csvResp.status()} headers=${JSON.stringify(csvRespHdrs)}`)
     }
     await e2ePage.locator('[role="status"]', { hasText: '已导出订单 CSV' }).waitFor({ timeout: 5000 })
+    // 后台检索 + 详情抽屉 (Escape 关闭) + 快捷状态胶囊过滤
+    await e2ePage.fill('#admin-order-search', '管理系统')
+    await e2ePage.locator(`text=${createdOrderNo}`).first().waitFor({ timeout: 5000 })
+    await e2ePage.click(`[data-order-detail="${createdOrderNo}"]`)
+    await e2ePage.locator('[role="dialog"]', { hasText: '审计事件时间线' }).waitFor({ timeout: 5000 })
+    await e2ePage.keyboard.press('Escape')
+    await e2ePage.locator('[role="dialog"]').waitFor({ state: 'detached', timeout: 5000 })
+    await e2ePage.fill('#admin-order-search', '')
+    await e2ePage.click('[data-admin-status="PAID"]')
+    await e2ePage.locator('text=还没有订单').waitFor({ timeout: 5000 })
+    await e2ePage.click('[data-admin-status=""]')
+    await e2ePage.locator(`text=${createdOrderNo}`).first().waitFor({ timeout: 5000 })
     await e2ePage.selectOption('select[aria-label="按订单状态筛选"]', 'PAID')
     await e2ePage.locator('text=还没有订单').waitFor({ timeout: 5000 })
     await e2ePage.selectOption('select[aria-label="按订单状态筛选"]', '')
@@ -519,6 +550,20 @@ with sync_playwright() as p:
             if vp_name == "desktop" and route == "/contact":
                 if page.locator('button[type="button"][aria-live="polite"]').count() < 1:
                     failures.append('/contact copy button missing aria-live="polite"')
+            if route == "/cases":
+                page.click('[data-case-kind="AI 应用"]')
+                if page.locator("[data-case-card]").count() != 1:
+                    failures.append(f"{vp_name} /cases kind filter did not narrow to 1 card")
+                page.click('[data-case-kind=""]')
+                page.fill("#cases-search", "KV")
+                if page.locator("[data-case-card]").count() != 1:
+                    failures.append(f"{vp_name} /cases search filter did not narrow to 1 card for KV")
+                page.fill("#cases-search", "zzzznomatch999")
+                if page.locator("[data-case-card]").count() != 0:
+                    failures.append(f"{vp_name} /cases unmatched search should show 0 cards")
+                page.click("[data-cases-empty-reset]")
+                if page.locator("[data-case-card]").count() != 3:
+                    failures.append(f"{vp_name} /cases empty-state reset did not restore 3 cards")
 
             checks += 1
             errs = []
@@ -625,6 +670,17 @@ with sync_playwright() as p:
     if csv_resp.status != 200 or "text/csv" not in csv_hdrs.get("content-type", "") or csv_hdrs.get("cache-control") != "no-store":
         failures.append(f"e2e: admin CSV export response invalid: status={csv_resp.status} headers={csv_hdrs}")
     e2e_page.locator('[role="status"]', has_text="已导出订单 CSV").wait_for(timeout=5000)
+    e2e_page.fill("#admin-order-search", "管理系统")
+    e2e_page.locator(f"text={created_no}").first.wait_for(timeout=5000)
+    e2e_page.click(f'[data-order-detail="{created_no}"]')
+    e2e_page.locator('[role="dialog"]', has_text="审计事件时间线").wait_for(timeout=5000)
+    e2e_page.keyboard.press("Escape")
+    e2e_page.locator('[role="dialog"]').wait_for(state="detached", timeout=5000)
+    e2e_page.fill("#admin-order-search", "")
+    e2e_page.click('[data-admin-status="PAID"]')
+    e2e_page.locator("text=还没有订单").wait_for(timeout=5000)
+    e2e_page.click('[data-admin-status=""]')
+    e2e_page.locator(f"text={created_no}").first.wait_for(timeout=5000)
     e2e_page.select_option('select[aria-label="按订单状态筛选"]', "PAID")
     e2e_page.locator("text=还没有订单").wait_for(timeout=5000)
     e2e_page.select_option('select[aria-label="按订单状态筛选"]', "")

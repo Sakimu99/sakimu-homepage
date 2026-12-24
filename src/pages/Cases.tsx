@@ -1,8 +1,12 @@
+import { useMemo, useState } from 'react'
 import { Link } from 'react-router'
-import { ArrowRight, ArrowUpRight, Layers, Flower2 } from 'lucide-react'
+import { ArrowRight, ArrowUpRight, Flower2, Layers, RotateCcw, Search } from 'lucide-react'
 import PageShell from '@/components/PageShell'
 import { usePageMeta } from '@/hooks/usePageMeta'
 import { CAPABILITIES, CASES } from '@/data/services'
+import { extractCaseKinds, filterCases, MAX_FILTER_QUERY_CHARS } from '../../shared/filters.js'
+
+const CASE_KINDS = extractCaseKinds(CASES)
 
 export default function Cases() {
   usePageMeta({
@@ -10,6 +14,21 @@ export default function Cases() {
     description:
       '咲梦信息科技工作室的交付样例：品牌官网、在线支付与订单后台、AI 知识库问答，含技术栈与实现要点。',
   })
+
+  const [selectedKind, setSelectedKind] = useState('')
+  const [query, setQuery] = useState('')
+
+  const filteredCases = useMemo(
+    () => filterCases(CASES, { kind: selectedKind, query }),
+    [selectedKind, query],
+  )
+
+  const hasActiveFilter = Boolean(selectedKind || query.trim())
+
+  function handleReset() {
+    setSelectedKind('')
+    setQuery('')
+  }
 
   return (
     <PageShell>
@@ -37,67 +56,162 @@ export default function Cases() {
         </div>
       </section>
 
-      <section className="pb-8">
+      <section className="pb-8" aria-label="案例筛选与列表">
         <div className="mx-auto max-w-6xl px-4">
-          <div className="grid gap-5 lg:grid-cols-3">
-            {CASES.map((item, index) => (
-              <article
-                key={item.name}
-                className="reveal flex flex-col rounded-[1.75rem] border border-pink-100 bg-white p-6 shadow-sm"
-                style={{ ['--reveal-delay' as string]: `${index * 70}ms` }}
+          {/* 分类胶囊 + 关键词检索 */}
+          <div className="mb-6 flex flex-col gap-3 rounded-3xl border border-pink-100 bg-white p-4 shadow-sm sm:flex-row sm:items-center sm:justify-between sm:p-5">
+            <div className="flex flex-wrap items-center gap-2" role="group" aria-label="按业务类别筛选案例">
+              <button
+                type="button"
+                data-case-kind=""
+                aria-pressed={selectedKind === ''}
+                onClick={() => setSelectedKind('')}
+                className={`rounded-full border px-3.5 py-1.5 text-xs font-bold transition-colors ${
+                  selectedKind === ''
+                    ? 'border-[#e2548f] bg-gradient-to-r from-[#f27dab] to-[#8b5fbf] text-white'
+                    : 'border-pink-100 bg-[#fffafc] text-[#4b4e9b] hover:border-[#f27dab]'
+                }`}
               >
-                <div className="flex items-center justify-between">
-                  <span className="rounded-full bg-pink-50 px-3 py-1 text-[11px] font-bold text-[#e2548f]">
-                    {item.kind}
-                  </span>
-                  <Flower2 className="h-4 w-4 text-[#f2c4d8]" />
-                </div>
-                <h2 className="mt-4 text-lg font-black text-[#2e3060]">{item.name}</h2>
-                <p className="mt-2 text-xs leading-relaxed text-[#6b6e9e]">{item.summary}</p>
+                全部 ({CASES.length})
+              </button>
+              {CASE_KINDS.map((kind) => {
+                const active = selectedKind === kind
+                return (
+                  <button
+                    key={kind}
+                    type="button"
+                    data-case-kind={kind}
+                    aria-pressed={active}
+                    onClick={() => setSelectedKind(kind)}
+                    className={`rounded-full border px-3.5 py-1.5 text-xs font-bold transition-colors ${
+                      active
+                        ? 'border-[#e2548f] bg-gradient-to-r from-[#f27dab] to-[#8b5fbf] text-white'
+                        : 'border-pink-100 bg-[#fffafc] text-[#4b4e9b] hover:border-[#f27dab]'
+                    }`}
+                  >
+                    {kind}
+                  </button>
+                )
+              })}
+            </div>
 
-                <ul className="mt-4 space-y-1.5">
-                  {item.highlights.map((h) => (
-                    <li key={h} className="flex items-start gap-2 text-[11px] leading-relaxed text-[#8b8fd0]">
-                      <Layers className="mt-0.5 h-3 w-3 shrink-0 text-[#8b5fbf]" />
-                      {h}
-                    </li>
-                  ))}
-                </ul>
-
-                <div className="mt-4 flex flex-wrap gap-1.5">
-                  {item.stack.map((tech) => (
-                    <span key={tech} className="rounded-md bg-[#fff7fa] px-2 py-1 text-[10px] font-medium text-[#8b8fd0]">
-                      {tech}
-                    </span>
-                  ))}
-                </div>
-
-                {item.link && (
-                  <div className="mt-auto pt-5">
-                    {item.link.href.startsWith('http') ? (
-                      <a
-                        href={item.link.href}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1.5 text-xs font-bold text-[#e2548f] hover:underline"
-                      >
-                        {item.link.label}
-                        <ArrowUpRight className="h-3.5 w-3.5" />
-                      </a>
-                    ) : (
-                      <Link
-                        to={item.link.href}
-                        className="inline-flex items-center gap-1.5 text-xs font-bold text-[#e2548f] hover:underline"
-                      >
-                        {item.link.label}
-                        <ArrowRight className="h-3.5 w-3.5" />
-                      </Link>
-                    )}
-                  </div>
-                )}
-              </article>
-            ))}
+            <div className="flex flex-wrap items-center gap-2 sm:min-w-[260px]">
+              <label htmlFor="cases-search" className="sr-only">
+                搜索案例关键词
+              </label>
+              <div className="relative flex-1">
+                <Search
+                  className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#b8bad8]"
+                  aria-hidden="true"
+                />
+                <input
+                  id="cases-search"
+                  type="search"
+                  maxLength={MAX_FILTER_QUERY_CHARS}
+                  value={query}
+                  onChange={(event) => setQuery(event.target.value)}
+                  placeholder="搜索技术栈或关键词（如 RAG / KV）"
+                  className="w-full rounded-2xl border border-pink-100 bg-[#fffafc] py-2 pl-9 pr-3 text-base text-[#2e3060] outline-none placeholder:text-[#b8bad8] focus:border-[#f27dab] focus:bg-white sm:text-xs"
+                />
+              </div>
+              {hasActiveFilter && (
+                <button
+                  type="button"
+                  data-cases-reset
+                  onClick={handleReset}
+                  className="inline-flex items-center gap-1 rounded-2xl border border-[#e8dff0] px-3 py-2 text-xs font-semibold text-[#8b8fd0] transition-colors hover:border-[#f27dab] hover:text-[#e2548f]"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                  重置
+                </button>
+              )}
+            </div>
           </div>
+
+          <p
+            role="status"
+            aria-live="polite"
+            data-cases-count
+            className="mb-4 text-xs font-medium text-[#8b8fd0]"
+          >
+            共展示 {filteredCases.length} / {CASES.length} 个交付样例
+          </p>
+
+          {filteredCases.length === 0 ? (
+            <div className="rounded-[1.75rem] border border-dashed border-pink-200 bg-white p-10 text-center">
+              <p className="text-sm font-bold text-[#2e3060]">没有找到匹配的案例</p>
+              <p className="mt-1 text-xs text-[#8b8fd0]">可以切换业务类别或清空关键词重新查看全部样例。</p>
+              <button
+                type="button"
+                data-cases-empty-reset
+                onClick={handleReset}
+                className="mt-4 inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-[#f27dab] to-[#8b5fbf] px-5 py-2.5 text-xs font-bold text-white shadow-sm"
+              >
+                <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                重置筛选
+              </button>
+            </div>
+          ) : (
+            <div className="grid gap-5 lg:grid-cols-3">
+              {filteredCases.map((item) => (
+                <article
+                  key={item.name}
+                  data-case-card
+                  className="flex flex-col rounded-[1.75rem] border border-pink-100 bg-white p-6 shadow-sm"
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="rounded-full bg-pink-50 px-3 py-1 text-[11px] font-bold text-[#e2548f]">
+                      {item.kind}
+                    </span>
+                    <Flower2 className="h-4 w-4 text-[#f2c4d8]" aria-hidden="true" />
+                  </div>
+                  <h2 className="mt-4 text-lg font-black text-[#2e3060]">{item.name}</h2>
+                  <p className="mt-2 text-xs leading-relaxed text-[#6b6e9e]">{item.summary}</p>
+
+                  <ul className="mt-4 space-y-1.5">
+                    {item.highlights.map((h) => (
+                      <li key={h} className="flex items-start gap-2 text-[11px] leading-relaxed text-[#8b8fd0]">
+                        <Layers className="mt-0.5 h-3 w-3 shrink-0 text-[#8b5fbf]" aria-hidden="true" />
+                        {h}
+                      </li>
+                    ))}
+                  </ul>
+
+                  <div className="mt-4 flex flex-wrap gap-1.5">
+                    {item.stack.map((tech) => (
+                      <span key={tech} className="rounded-md bg-[#fff7fa] px-2 py-1 text-[10px] font-medium text-[#8b8fd0]">
+                        {tech}
+                      </span>
+                    ))}
+                  </div>
+
+                  {item.link && (
+                    <div className="mt-auto pt-5">
+                      {item.link.href.startsWith('http') ? (
+                        <a
+                          href={item.link.href}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1.5 text-xs font-bold text-[#e2548f] hover:underline"
+                        >
+                          {item.link.label}
+                          <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
+                        </a>
+                      ) : (
+                        <Link
+                          to={item.link.href}
+                          className="inline-flex items-center gap-1.5 text-xs font-bold text-[#e2548f] hover:underline"
+                        >
+                          {item.link.label}
+                          <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                        </Link>
+                      )}
+                    </div>
+                  )}
+                </article>
+              ))}
+            </div>
+          )}
         </div>
       </section>
 
@@ -138,7 +252,7 @@ export default function Cases() {
                 className="inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-[#f27dab] to-[#8b5fbf] px-5 py-2.5 text-xs font-bold text-white shadow-md shadow-pink-200"
               >
                 付 ¥5 定金
-                <ArrowRight className="h-3.5 w-3.5" />
+                <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
               </Link>
             </div>
           </div>

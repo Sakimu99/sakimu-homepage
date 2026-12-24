@@ -24,18 +24,31 @@ function RouteFallback() {
   )
 }
 
-/** 路由切换时把带 hash 的跳转（如 /#deposit）真正滚动到目标区块 */
+/** 路由切换时把带 hash 的跳转（如 /#deposit）真正滚动到目标区块（兼容首屏外懒加载区块） */
 function HashScroll() {
   const { hash, pathname } = useLocation()
 
   useEffect(() => {
     if (!hash) return
     const id = hash.replace('#', '')
-    const timer = window.setTimeout(() => {
-      const prefersReduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
-      document.getElementById(id)?.scrollIntoView({ behavior: prefersReduced ? 'auto' : 'smooth', block: 'start' })
-    }, 60)
-    return () => window.clearTimeout(timer)
+    let attempts = 0
+    let timer: number | undefined
+    const tryScroll = () => {
+      const target = document.getElementById(id)
+      if (target) {
+        const prefersReduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+        target.scrollIntoView({ behavior: prefersReduced ? 'auto' : 'smooth', block: 'start' })
+        return
+      }
+      attempts += 1
+      if (attempts < 12) {
+        timer = window.setTimeout(tryScroll, 60)
+      }
+    }
+    timer = window.setTimeout(tryScroll, 60)
+    return () => {
+      if (timer !== undefined) window.clearTimeout(timer)
+    }
   }, [hash, pathname])
 
   return null

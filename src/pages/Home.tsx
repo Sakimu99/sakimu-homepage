@@ -1,19 +1,25 @@
-import { useRef } from 'react'
+import { Suspense, lazy } from 'react'
 import Nav from '@/sections/Nav'
 import Hero from '@/sections/Hero'
 import Services from '@/sections/Services'
 import Process from '@/sections/Process'
-import ScopeEstimator from '@/sections/ScopeEstimator'
-import Deposit, { type DepositHandle } from '@/sections/Deposit'
-import About from '@/sections/About'
-import Faq from '@/sections/Faq'
 import Footer from '@/sections/Footer'
 import BackToTop from '@/components/BackToTop'
 import { useReveal } from '@/hooks/useReveal'
 
+const HomeBelowFold = lazy(() => import('@/sections/HomeBelowFold'))
+
+function BelowFoldFallback() {
+  return (
+    <div
+      aria-hidden="true"
+      className="min-h-[1200px] bg-[#faf7fc]"
+    />
+  )
+}
+
 export default function Home() {
   useReveal()
-  const depositRef = useRef<DepositHandle>(null)
 
   return (
     <div className="min-h-screen">
@@ -25,14 +31,9 @@ export default function Home() {
         <Hero />
         <Services />
         <Process />
-        <ScopeEstimator
-          onApplyEstimate={(estimate) => {
-            depositRef.current?.applyEstimate(estimate.depositType, estimate.summaryText)
-          }}
-        />
-        <Deposit ref={depositRef} />
-        <About />
-        <Faq />
+        <Suspense fallback={<BelowFoldFallback />}>
+          <HomeBelowFold />
+        </Suspense>
       </main>
       <Footer />
       <BackToTop />
