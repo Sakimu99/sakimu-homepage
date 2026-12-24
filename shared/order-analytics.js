@@ -1096,3 +1096,119 @@ export function computePaymentChannelSplit(orders = []) {
     channels,
   }
 }
+
+export const CUSTOMER_COHORT_DEFS = Object.freeze([
+  Object.freeze({ id: 'first_time', label: '首单新客（1 单）' }),
+  Object.freeze({ id: 'repeat', label: '复购老客（≥ 2 单）' }),
+])
+
+function resolveInternalCustomerKey(order, index) {
+  const buyer = order && typeof order.buyer === 'object' && order.buyer ? order.buyer : null
+  const contact = buyer && typeof buyer.contact === 'string' ? buyer.contact.trim().toLowerCase() : ''
+  if (contact) return `c:${contact}`
+  const name = buyer && typeof buyer.name === 'string' ? buyer.name.trim().toLowerCase() : ''
+  if (name) return `n:${name}`
+  const tradeNo = typeof order?.out_trade_no === 'string' ? order.out_trade_no.trim() : ''
+  return tradeNo ? `o:${tradeNo}` : `a:${index}`
+}
+
+/**
+ * 统计有效付费订单的新客（1 单）与复购老客（>= 2 单）客户分层、复购率与精确整数分净收占比。
+ * 严格脱敏聚合：返回结果绝不包含任何客户联系方式、姓名、邮箱、手机号或订单标识明文 PII。
+ */
+export function computeCustomerFrequencyCohorts(orders = []) {
+  const list = Array.isArray(orders) ? orders.filter((o) => o && typeof o === 'object') : []
+
+  const customerMap = new Map()
+  for (let i = 0; i < list.length; i += 1) {
+    const order = list[i]
+    if (!PAID_GROSS_STATUSES.has(order.status)) continue
+    const amountCents = toSafeAmountCents(order.amount)
+    const refCents = rawRefundedCentsOf(order, amountCents)
+    const netCents = Math.max(0, amountCents - refCents)
+    const key = resolveInternalCustomerKey(order, i)
+
+    let entry = customerMap.get(key)
+    if (!entry) {
+      entry = { orderCount: 0, grossPaidCents: 0, refundedCents: 0, netPaidCents: 0 }
+      customerMap.set(key, entry)
+    }
+    entry.orderCount += 1
+    entry.grossPaidCents += amountCents
+    entry.refundedCents += refCents
+    entry.netPaidCents += netCents
+  }
+
+  const acc = {
+    first_time: { customerCount: 0, orderCount: 0, grossPaidCents: 0, refundedCents: 0, netPaidCents: 0 },
+    repeat: { customerCount: 0, orderCount: 0, grossPaidCents: 0, refundedCents: 0, netPaidCents: 0 },
+  }
+
+  for (const entry of customerMap.values()) {
+    const target = entry.orderCount >= 2 ? acc.repeat : acc.first_time
+    target.customerCount += 1
+    target.orderCount += entry.orderCount
+    target.grossPaidCents += entry.grossPaidCents
+    target.refundedCents += entry.refundedCents
+    target.netPaidCents += entry.netPaidCents
+  }
+
+  const uniqueCustomers = acc.first_time.customerCount + acc.repeat.customerCount
+  const totalPaidOrders = acc.first_time.orderCount + acc.repeat.orderCount
+  const totalGrossPaidCents = acc.first_time.grossPaidCents + acc.repeat.grossPaidCents
+  const totalRefundedCents = acc.first_time.refundedCents + acc.repeat.refundedCents
+  const totalNetPaidCents = acc.first_time.netPaidCents + acc.repeat.netPaidCents
+
+  const repeatRatePct =
+    uniqueCustomers > 0 ? Number(((acc.repeat.customerCount / uniqueCustomers) * 100).toFixed(1)) : 0
+  const repeatNetSharePct =
+    totalNetPaidCents > 0 ? Number(((acc.repeat.netPaidCents / totalNetPaidCents) * 100).toFixed(1)) : 0
+
+  const cohorts = CUSTOMER_COHORT_DEFS.map((def) => {
+    const b = acc[def.id]
+    const customerSharePct =
+      uniqueCustomers > 0 ? Number(((b.customerCount / uniqueCustomers) * 100).toFixed(1)) : 0
+    const netSharePct =
+      totalNetPaidCents > 0 ? Number(((b.netPaidCents / totalNetPaidCents) * 100).toFixed(1)) : 0
+    const barPct =
+      totalNetPaidCents > 0
+        ? b.netPaidCents > 0
+          ? Math.max(6, Math.round((b.netPaidCents / totalNetPaidCents) * 100))
+          : 0
+        : uniqueCustomers > 0 && b.customerCount > 0
+          ? Math.max(6, Math.round((b.customerCount / uniqueCustomers) * 100))
+          : 0
+
+    return {
+      id: def.id,
+      label: def.label,
+      customerCount: b.customerCount,
+      orderCount: b.orderCount,
+      grossPaidCents: b.grossPaidCents,
+      refundedCents: b.refundedCents,
+      netPaidCents: b.netPaidCents,
+      grossPaidAmount: (b.grossPaidCents / 100).toFixed(2),
+      refundedAmount: (b.refundedCents / 100).toFixed(2),
+      netPaidAmount: (b.netPaidCents / 100).toFixed(2),
+      customerSharePct,
+      netSharePct,
+      barPct,
+    }
+  })
+
+  return {
+    uniqueCustomers,
+    firstTimeCustomers: acc.first_time.customerCount,
+    repeatCustomers: acc.repeat.customerCount,
+    repeatRatePct,
+    totalPaidOrders,
+    totalGrossPaidCents,
+    totalRefundedCents,
+    totalNetPaidCents,
+    totalGrossPaidAmount: (totalGrossPaidCents / 100).toFixed(2),
+    totalRefundedAmount: (totalRefundedCents / 100).toFixed(2),
+    totalNetPaidAmount: (totalNetPaidCents / 100).toFixed(2),
+    repeatNetSharePct,
+    cohorts,
+  }
+}

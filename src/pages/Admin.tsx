@@ -52,6 +52,7 @@ import {
   buildAdminExecutiveDigestMarkdown,
   buildFilteredOrdersCsv,
   computeConversionLatencyAndTierFunnel,
+  computeCustomerFrequencyCohorts,
   computeFilteredShareSummary,
   computeOrderAgingBucketsAndWeeklyTrend,
   computePaymentChannelSplit,
@@ -474,6 +475,7 @@ export default function Admin() {
   )
   const typeBreakdown = useMemo(() => computeProjectTypeBreakdown(filteredOrders), [filteredOrders])
   const channelSplit = useMemo(() => computePaymentChannelSplit(filteredOrders), [filteredOrders])
+  const customerCohorts = useMemo(() => computeCustomerFrequencyCohorts(filteredOrders), [filteredOrders])
   const latencyFunnel = useMemo(
     () => computeConversionLatencyAndTierFunnel(filteredOrders),
     [filteredOrders],
@@ -1269,6 +1271,59 @@ export default function Admin() {
                                 : 'bg-slate-400'
                           }`}
                           style={{ width: `${Math.min(100, Math.max(0, ch.barPct))}%` }}
+                        />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            )}
+
+            {filteredOrders.length > 0 && (
+              <section
+                aria-label="新客与复购客户分层洞察"
+                data-admin-customer-cohorts
+                className="mt-4 rounded-3xl border border-pink-100 bg-white p-4 shadow-sm sm:p-5"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="text-xs font-black tracking-wide text-[#2e3060]">
+                    新客 vs 复购客户分层洞察（脱敏聚合 · 零明文 PII）
+                  </h2>
+                  <span className="font-mono text-[11px] font-semibold tabular-nums text-[#8b8fd0]">
+                    独立付费客户 {customerCohorts.uniqueCustomers} · 复购率 {customerCohorts.repeatRatePct.toFixed(1)}% · 复购净收占比{' '}
+                    {customerCohorts.repeatNetSharePct.toFixed(1)}%
+                  </span>
+                </div>
+                <div className="mt-3 grid gap-2.5 sm:grid-cols-2">
+                  {customerCohorts.cohorts.map((cohort) => (
+                    <div
+                      key={cohort.id}
+                      data-cohort-card={cohort.id}
+                      className="min-w-0 rounded-2xl border border-pink-50 bg-[#fffafc] p-3"
+                    >
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <span className="truncate font-bold text-[#2e3060]">{cohort.label}</span>
+                        <span className="shrink-0 font-mono font-bold tabular-nums text-[#e2548f]">
+                          ¥{cohort.netPaidAmount}
+                        </span>
+                      </div>
+                      <div className="mt-1.5 flex flex-wrap items-center justify-between gap-1 font-mono text-[11px] tabular-nums text-[#6b6e9e]">
+                        <span>
+                          客户 {cohort.customerCount} ({cohort.customerSharePct.toFixed(1)}%) · 订单 {cohort.orderCount}
+                        </span>
+                        <span>净收占比 {cohort.netSharePct.toFixed(1)}%</span>
+                      </div>
+                      <div className="mt-1 font-mono text-[11px] tabular-nums text-[#8b8fd0]">
+                        毛收 ¥{cohort.grossPaidAmount} · 退款 ¥{cohort.refundedAmount}
+                      </div>
+                      <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-pink-100" aria-hidden="true">
+                        <div
+                          className={`h-full rounded-full ${
+                            cohort.id === 'repeat'
+                              ? 'bg-gradient-to-r from-[#8b5fbf] to-[#e2548f]'
+                              : 'bg-[#f27dab]'
+                          }`}
+                          style={{ width: `${Math.min(100, Math.max(0, cohort.barPct))}%` }}
                         />
                       </div>
                     </div>

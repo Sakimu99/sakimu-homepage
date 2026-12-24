@@ -57,10 +57,13 @@ import {
   MAX_CASE_COMPARE,
   buildCaseComparisonMatrix,
   buildCompareContactHref,
+  extractCaseTechFacets,
+  filterCasesByTechStack,
   normalizeCaseCompareIds,
   toggleCaseCompare,
 } from '../shared/case-compare.js'
 import {
+  CUSTOMER_COHORT_DEFS,
   MAX_CSV_EXPORT_ROWS,
   MAX_EXECUTIVE_DIGEST_BYTES,
   PAYMENT_CHANNEL_DEFS,
@@ -68,6 +71,7 @@ import {
   buildFilteredOrdersCsv,
   buildOrdersCsv,
   computeConversionLatencyAndTierFunnel,
+  computeCustomerFrequencyCohorts,
   computeFilteredShareSummary,
   computeOrderAgingBucketsAndWeeklyTrend,
   computePaymentChannelSplit,
@@ -1657,5 +1661,114 @@ describe('case-study & admin order filter helpers', () => {
     assert.equal(pendingOnly.barMetric, 'order_volume')
     assert.equal(pendingOnly.channels[0].netSharePct, 0)
     assert.equal(pendingOnly.channels[0].barPct, 100)
+  })
+
+  it('computes PII-free first-time vs repeat customer frequency cohorts with exact integer-cent conservation', () => {
+    assert.deepEqual(
+      CUSTOMER_COHORT_DEFS.map((d) => d.id),
+      ['first_time', 'repeat'],
+    )
+
+    // Empty & null safety (zero NaN / Infinity)
+    const empty = computeCustomerFrequencyCohorts([])
+    assert.equal(empty.uniqueCustomers, 0)
+    assert.equal(empty.firstTimeCustomers, 0)
+    assert.equal(empty.repeatCustomers, 0)
+    assert.equal(empty.repeatRatePct, 0)
+    assert.equal(empty.repeatNetSharePct, 0)
+    assert.equal(empty.totalNetPaidCents, 0)
+    assert.equal(empty.cohorts.length, 2)
+    assert.deepEqual(computeCustomerFrequencyCohorts(null), empty)
+
+    // First-time only (including anonymous fallback orders that must NOT merge into a repeat buyer)
+    const firstOnly = computeCustomerFrequencyCohorts([
+      { out_trade_no: 'SM_A1', status: 'PAID', amount: '5.00', buyer: { contact: 'alice@example.com' } },
+      { out_trade_no: 'SM_A2', status: 'PAID', amount: '5.00', buyer: {} },
+      { out_trade_no: 'SM_A3', status: 'PAID', amount: '5.00', buyer: {} },
+      { out_trade_no: 'SM_A4', status: 'PENDING', amount: '99.00', buyer: { contact: 'alice@example.com' } },
+    ])
+    assert.equal(firstOnly.uniqueCustomers, 3)
+    assert.equal(firstOnly.firstTimeCustomers, 3)
+    assert.equal(firstOnly.repeatCustomers, 0)
+    assert.equal(firstOnly.repeatRatePct, 0)
+    assert.equal(firstOnly.totalNetPaidCents, 1500)
+
+    // Mixed first-time + repeat customers with case-insensitive contact match & partial refund
+    const mixedOrders = [
+      { out_trade_no: 'SM_R1', status: 'PAID', amount: '10.10', buyer: { name: '张三', contact: 'VIP@Example.com' } },
+      {
+        out_trade_no: 'SM_R2',
+        status: 'PARTIALLY_REFUNDED',
+        amount: '20.20',
+        refunded_amount: '5.30',
+        buyer: { name: '张三', contact: '  vip@example.com ' },
+      }, // repeat customer #1: gross 3030c, refunded 530c, net 2500c
+      { out_trade_no: 'SM_F1', status: 'PAID', amount: '15.00', buyer: { name: '李四', contact: '13800138000' } }, // first-time #1: net 1500c
+      { out_trade_no: 'SM_F2', status: 'REFUNDED', amount: '5.00', refunded_amount: '5.00', buyer: { name: '王五', contact: 'wx_wang5' } }, // first-time #2: gross 500c, ref 500c, net 0c
+      { out_trade_no: 'SM_P1', status: 'PENDING', amount: '50.00', buyer: { contact: '13800138000' } }, // unpaid excluded
+    ]
+    const rep = computeCustomerFrequencyCohorts(mixedOrders)
+    assert.equal(rep.uniqueCustomers, 3)
+    assert.equal(rep.firstTimeCustomers, 2)
+    assert.equal(rep.repeatCustomers, 1)
+    assert.equal(rep.repeatRatePct, 33.3)
+    assert.equal(rep.totalPaidOrders, 4)
+    assert.equal(rep.totalGrossPaidCents, 5030)
+    assert.equal(rep.totalRefundedCents, 1030)
+    assert.equal(rep.totalNetPaidCents, 4000)
+    assert.equal(rep.totalNetPaidAmount, '40.00')
+    assert.equal(rep.repeatNetSharePct, 62.5) // 2500 / 4000 = 62.5%
+
+    // Strict conservation across both cohorts
+    assert.equal(
+      rep.cohorts.reduce((s, c) => s + c.customerCount, 0),
+      rep.uniqueCustomers,
+    )
+    assert.equal(
+      rep.cohorts.reduce((s, c) => s + c.orderCount, 0),
+      rep.totalPaidOrders,
+    )
+    assert.equal(
+      rep.cohorts.reduce((s, c) => s + c.grossPaidCents, 0),
+      rep.totalGrossPaidCents,
+    )
+    assert.equal(
+      rep.cohorts.reduce((s, c) => s + c.refundedCents, 0),
+      rep.totalRefundedCents,
+    )
+    assert.equal(
+      rep.cohorts.reduce((s, c) => s + c.netPaidCents, 0),
+      rep.totalNetPaidCents,
+    )
+
+    // Zero PII leak check across the entire serialized report
+    const serialized = JSON.stringify(rep)
+    for (const secret of ['vip@example.com', 'VIP@Example.com', '13800138000', 'wx_wang5', '张三', '李四', '王五', 'SM_R1']) {
+      assert.ok(!serialized.includes(secret), `PII leaked into cohort report: ${secret}`)
+    }
+  })
+
+  it('extracts deterministic /cases tech-stack facets with per-case dedup and filters cases accurately', () => {
+    const sample = [
+      { id: 'c1', stack: ['TypeScript', 'React 19', 'TypeScript'] },
+      { id: 'c2', stack: ['Node.js', 'TypeScript', 'KV'] },
+      { id: 'c3', stack: ['RAG', 'Function Calling'] },
+    ]
+    const facets = extractCaseTechFacets(sample)
+    assert.equal(facets[0].tag, 'TypeScript')
+    assert.equal(facets[0].count, 2)
+    assert.equal(facets.length, 6)
+    assert.deepEqual(extractCaseTechFacets(null), [])
+
+    assert.equal(filterCasesByTechStack(sample, '').length, 3)
+    assert.deepEqual(
+      filterCasesByTechStack(sample, 'typescript').map((c) => c.id),
+      ['c1', 'c2'],
+    )
+    assert.deepEqual(
+      filterCasesByTechStack(sample, 'RAG').map((c) => c.id),
+      ['c3'],
+    )
+    assert.deepEqual(filterCasesByTechStack(sample, 'NoSuchTech'), [])
   })
 })

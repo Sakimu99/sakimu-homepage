@@ -169,3 +169,42 @@ export function buildCaseComparisonMatrix(selectedIds = [], allCases = []) {
     contactHref: buildCompareContactHref(cases),
   }
 }
+
+/**
+ * 提取公开案例库中的技术栈标签及精确项目计数（单案例内去重；按出现次数降序 -> 标签升序确定性排列）。
+ */
+export function extractCaseTechFacets(cases = []) {
+  if (!Array.isArray(cases)) return []
+  const counts = new Map()
+  for (const item of cases) {
+    if (!item || typeof item !== 'object' || !Array.isArray(item.stack)) continue
+    const seen = new Set()
+    for (const raw of item.stack) {
+      if (typeof raw !== 'string') continue
+      const tag = raw.trim()
+      if (!tag) continue
+      const norm = tag.toLowerCase()
+      if (seen.has(norm)) continue
+      seen.add(norm)
+      const prev = counts.get(norm)
+      if (prev) prev.count += 1
+      else counts.set(norm, { tag, count: 1 })
+    }
+  }
+  return Array.from(counts.values()).sort(
+    (a, b) => b.count - a.count || a.tag.localeCompare(b.tag, 'zh-CN'),
+  )
+}
+
+/**
+ * 按精确技术栈标签筛选案例列表（大小写不敏感；空标签返回全部合法案例，不修改原数组）。
+ */
+export function filterCasesByTechStack(cases = [], techTag = '') {
+  if (!Array.isArray(cases)) return []
+  const target = typeof techTag === 'string' ? techTag.trim().toLowerCase() : ''
+  if (!target) return cases.slice()
+  return cases.filter((item) => {
+    if (!item || typeof item !== 'object' || !Array.isArray(item.stack)) return false
+    return item.stack.some((raw) => typeof raw === 'string' && raw.trim().toLowerCase() === target)
+  })
+}

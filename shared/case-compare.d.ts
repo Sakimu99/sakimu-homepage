@@ -57,3 +57,17 @@ export declare function buildCaseComparisonMatrix<T extends ComparableCaseItem>(
   selectedIds?: readonly string[],
   allCases?: readonly T[],
 ): CaseComparisonMatrix<T>
+
+export interface CaseTechFacet {
+  tag: string
+  count: number
+}
+
+export declare function extractCaseTechFacets<T extends { stack?: readonly string[] }>(
+  cases?: readonly T[],
+): CaseTechFacet[]
+
+export declare function filterCasesByTechStack<T extends { stack?: readonly string[] }>(
+  cases?: readonly T[],
+  techTag?: string,
+): T[]

@@ -336,6 +336,17 @@ async function runWithNodePlaywright(chromium, origin) {
             failures.push(`${vpName} /cases kind filter did not narrow to 1 card`)
           }
           await page.click('[data-case-kind=""]')
+          await page.click('[data-case-tech="RAG"]')
+          if (
+            (await page.locator('[data-case-card]').count()) !== 1 ||
+            (await page.locator('[data-case-tech="RAG"]').getAttribute('aria-pressed')) !== 'true'
+          ) {
+            failures.push(`${vpName} /cases tech-stack filter did not narrow to 1 card for RAG`)
+          }
+          await page.click('[data-case-tech=""]')
+          if ((await page.locator('[data-case-card]').count()) !== 3) {
+            failures.push(`${vpName} /cases tech-stack clear did not restore 3 cards`)
+          }
           await page.fill('#cases-search', 'KV')
           if ((await page.locator('[data-case-card]').count()) !== 1) {
             failures.push(`${vpName} /cases search filter did not narrow to 1 card for KV`)
@@ -646,6 +657,11 @@ async function runWithNodePlaywright(chromium, origin) {
     if (channelCardCount !== 3 || !pageChannelText.includes('订单 1')) {
       failures.push(`e2e: admin payment channel split invalid (cards=${channelCardCount}, page=${pageChannelText})`)
     }
+    const cohortCardCount = await e2ePage.locator('[data-admin-customer-cohorts] [data-cohort-card]').count()
+    const cohortText = (await e2ePage.locator('[data-admin-customer-cohorts]').textContent()) || ''
+    if (cohortCardCount !== 2 || !cohortText.includes('复购率')) {
+      failures.push(`e2e: admin customer cohorts card invalid (cards=${cohortCardCount}, text=${cohortText})`)
+    }
     const shareBannerText = (await e2ePage.locator('[data-admin-share-banner]').textContent()) || ''
     if (!shareBannerText.includes('100.0%') || !shareBannerText.includes('将导出 1 条')) {
       failures.push(`e2e: admin filtered-share banner invalid: ${shareBannerText}`)
@@ -941,6 +957,12 @@ with sync_playwright() as p:
                 if page.locator("[data-case-card]").count() != 1:
                     failures.append(f"{vp_name} /cases kind filter did not narrow to 1 card")
                 page.click('[data-case-kind=""]')
+                page.click('[data-case-tech="RAG"]')
+                if page.locator("[data-case-card]").count() != 1 or page.locator('[data-case-tech="RAG"]').get_attribute("aria-pressed") != "true":
+                    failures.append(f"{vp_name} /cases tech-stack filter did not narrow to 1 card for RAG")
+                page.click('[data-case-tech=""]')
+                if page.locator("[data-case-card]").count() != 3:
+                    failures.append(f"{vp_name} /cases tech-stack clear did not restore 3 cards")
                 page.fill("#cases-search", "KV")
                 if page.locator("[data-case-card]").count() != 1:
                     failures.append(f"{vp_name} /cases search filter did not narrow to 1 card for KV")
@@ -1168,6 +1190,10 @@ with sync_playwright() as p:
     page_ch_txt = e2e_page.locator('[data-channel-card="page"]').text_content() or ""
     if ch_cnt != 3 or "订单 1" not in page_ch_txt:
         failures.append(f"e2e: admin payment channel split invalid (cards={ch_cnt}, page={page_ch_txt})")
+    coh_cnt = e2e_page.locator('[data-admin-customer-cohorts] [data-cohort-card]').count()
+    coh_txt = e2e_page.locator('[data-admin-customer-cohorts]').text_content() or ""
+    if coh_cnt != 2 or "复购率" not in coh_txt:
+        failures.append(f"e2e: admin customer cohorts card invalid (cards={coh_cnt}, text={coh_txt})")
     share_txt = e2e_page.locator('[data-admin-share-banner]').text_content() or ""
     if "100.0%" not in share_txt or "将导出 1 条" not in share_txt:
         failures.append(f"e2e: admin filtered-share banner invalid: {share_txt}")

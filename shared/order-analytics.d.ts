@@ -293,3 +293,46 @@ export declare const PAYMENT_CHANNEL_DEFS: readonly {
 export declare function computePaymentChannelSplit(
   orders?: readonly unknown[],
 ): PaymentChannelSplitReport
+
+export type CustomerCohortId = 'first_time' | 'repeat'
+
+export interface CustomerCohortItem {
+  id: CustomerCohortId
+  label: string
+  customerCount: number
+  orderCount: number
+  grossPaidCents: number
+  refundedCents: number
+  netPaidCents: number
+  grossPaidAmount: string
+  refundedAmount: string
+  netPaidAmount: string
+  customerSharePct: number
+  netSharePct: number
+  barPct: number
+}
+
+export interface CustomerFrequencyCohortReport {
+  uniqueCustomers: number
+  firstTimeCustomers: number
+  repeatCustomers: number
+  repeatRatePct: number
+  totalPaidOrders: number
+  totalGrossPaidCents: number
+  totalRefundedCents: number
+  totalNetPaidCents: number
+  totalGrossPaidAmount: string
+  totalRefundedAmount: string
+  totalNetPaidAmount: string
+  repeatNetSharePct: number
+  cohorts: CustomerCohortItem[]
+}
+
+export declare const CUSTOMER_COHORT_DEFS: readonly {
+  readonly id: CustomerCohortId
+  readonly label: string
+}[]
+
+export declare function computeCustomerFrequencyCohorts(
+  orders?: readonly unknown[],
+): CustomerFrequencyCohortReport

@@ -25,12 +25,15 @@ import { CAPABILITIES, CASES, type CaseItem } from '@/data/services'
 import { buildBriefDeepLink } from '../../shared/brief.js'
 import {
   buildCaseComparisonMatrix,
+  extractCaseTechFacets,
+  filterCasesByTechStack,
   MAX_CASE_COMPARE,
   toggleCaseCompare,
 } from '../../shared/case-compare.js'
 import { extractCaseKinds, filterCases, MAX_FILTER_QUERY_CHARS } from '../../shared/filters.js'
 
 const CASE_KINDS = extractCaseKinds(CASES)
+const CASE_TECH_FACETS = extractCaseTechFacets(CASES)
 
 export default function Cases() {
   usePageMeta({
@@ -40,24 +43,26 @@ export default function Cases() {
   })
 
   const [selectedKind, setSelectedKind] = useState('')
+  const [selectedTech, setSelectedTech] = useState('')
   const [query, setQuery] = useState('')
   const [activeCase, setActiveCase] = useState<CaseItem | null>(null)
   const [compareIds, setCompareIds] = useState<string[]>([])
   const [compareNotice, setCompareNotice] = useState('')
 
   const filteredCases = useMemo(
-    () => filterCases(CASES, { kind: selectedKind, query }),
-    [selectedKind, query],
+    () => filterCasesByTechStack(filterCases(CASES, { kind: selectedKind, query }), selectedTech),
+    [selectedKind, selectedTech, query],
   )
   const compareMatrix = useMemo(
     () => buildCaseComparisonMatrix(compareIds, CASES),
     [compareIds],
   )
 
-  const hasActiveFilter = Boolean(selectedKind || query.trim())
+  const hasActiveFilter = Boolean(selectedKind || selectedTech || query.trim())
 
   function handleReset() {
     setSelectedKind('')
+    setSelectedTech('')
     setQuery('')
   }
 
@@ -114,73 +119,115 @@ export default function Cases() {
 
       <section className="pb-8" aria-label="案例筛选与列表">
         <div className="mx-auto max-w-6xl px-4">
-          {/* 分类胶囊 + 关键词检索 */}
-          <div className="mb-6 flex flex-col gap-3 rounded-3xl border border-pink-100 bg-white p-4 shadow-sm sm:flex-row sm:items-center sm:justify-between sm:p-5">
-            <div className="flex flex-wrap items-center gap-2" role="group" aria-label="按业务类别筛选案例">
+          {/* 分类胶囊 + 关键词检索 + 技术栈标签快捷筛选 */}
+          <div className="mb-6 space-y-3 rounded-3xl border border-pink-100 bg-white p-4 shadow-sm sm:p-5">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex flex-wrap items-center gap-2" role="group" aria-label="按业务类别筛选案例">
+                <button
+                  type="button"
+                  data-case-kind=""
+                  aria-pressed={selectedKind === ''}
+                  onClick={() => setSelectedKind('')}
+                  className={`rounded-full border px-3.5 py-1.5 text-xs font-bold transition-colors ${
+                    selectedKind === ''
+                      ? 'border-[#e2548f] bg-gradient-to-r from-[#f27dab] to-[#8b5fbf] text-white'
+                      : 'border-pink-100 bg-[#fffafc] text-[#4b4e9b] hover:border-[#f27dab]'
+                  }`}
+                >
+                  全部 ({CASES.length})
+                </button>
+                {CASE_KINDS.map((kind) => {
+                  const active = selectedKind === kind
+                  return (
+                    <button
+                      key={kind}
+                      type="button"
+                      data-case-kind={kind}
+                      aria-pressed={active}
+                      onClick={() => setSelectedKind(kind)}
+                      className={`rounded-full border px-3.5 py-1.5 text-xs font-bold transition-colors ${
+                        active
+                          ? 'border-[#e2548f] bg-gradient-to-r from-[#f27dab] to-[#8b5fbf] text-white'
+                          : 'border-pink-100 bg-[#fffafc] text-[#4b4e9b] hover:border-[#f27dab]'
+                      }`}
+                    >
+                      {kind}
+                    </button>
+                  )
+                })}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 sm:min-w-[260px]">
+                <label htmlFor="cases-search" className="sr-only">
+                  搜索案例关键词
+                </label>
+                <div className="relative flex-1">
+                  <Search
+                    className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#b8bad8]"
+                    aria-hidden="true"
+                  />
+                  <input
+                    id="cases-search"
+                    type="search"
+                    maxLength={MAX_FILTER_QUERY_CHARS}
+                    value={query}
+                    onChange={(event) => setQuery(event.target.value)}
+                    placeholder="搜索技术栈或关键词（如 RAG / KV）"
+                    className="w-full rounded-2xl border border-pink-100 bg-[#fffafc] py-2 pl-9 pr-3 text-base text-[#2e3060] outline-none placeholder:text-[#b8bad8] focus:border-[#f27dab] focus:bg-white sm:text-xs"
+                  />
+                </div>
+                {hasActiveFilter && (
+                  <button
+                    type="button"
+                    data-cases-reset
+                    onClick={handleReset}
+                    className="inline-flex items-center gap-1 rounded-2xl border border-[#e8dff0] px-3 py-2 text-xs font-semibold text-[#8b8fd0] transition-colors hover:border-[#f27dab] hover:text-[#e2548f]"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                    重置
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div
+              className="flex flex-wrap items-center gap-1.5 border-t border-pink-50 pt-3"
+              role="group"
+              aria-label="按技术栈标签筛选案例"
+            >
+              <span className="mr-1 text-[11px] font-bold text-[#8b8fd0]">技术栈：</span>
               <button
                 type="button"
-                data-case-kind=""
-                aria-pressed={selectedKind === ''}
-                onClick={() => setSelectedKind('')}
-                className={`rounded-full border px-3.5 py-1.5 text-xs font-bold transition-colors ${
-                  selectedKind === ''
-                    ? 'border-[#e2548f] bg-gradient-to-r from-[#f27dab] to-[#8b5fbf] text-white'
-                    : 'border-pink-100 bg-[#fffafc] text-[#4b4e9b] hover:border-[#f27dab]'
+                data-case-tech=""
+                aria-pressed={selectedTech === ''}
+                onClick={() => setSelectedTech('')}
+                className={`rounded-full border px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                  selectedTech === ''
+                    ? 'border-[#8b5fbf] bg-purple-50 text-[#8b5fbf]'
+                    : 'border-pink-100 bg-[#fffafc] text-[#6b6e9e] hover:border-[#d8c4f2]'
                 }`}
               >
-                全部 ({CASES.length})
+                全部技术栈
               </button>
-              {CASE_KINDS.map((kind) => {
-                const active = selectedKind === kind
+              {CASE_TECH_FACETS.map((facet) => {
+                const active = selectedTech === facet.tag
                 return (
                   <button
-                    key={kind}
+                    key={facet.tag}
                     type="button"
-                    data-case-kind={kind}
+                    data-case-tech={facet.tag}
                     aria-pressed={active}
-                    onClick={() => setSelectedKind(kind)}
-                    className={`rounded-full border px-3.5 py-1.5 text-xs font-bold transition-colors ${
+                    onClick={() => setSelectedTech(active ? '' : facet.tag)}
+                    className={`rounded-full border px-2.5 py-1 text-[11px] font-semibold tabular-nums transition-colors ${
                       active
-                        ? 'border-[#e2548f] bg-gradient-to-r from-[#f27dab] to-[#8b5fbf] text-white'
-                        : 'border-pink-100 bg-[#fffafc] text-[#4b4e9b] hover:border-[#f27dab]'
+                        ? 'border-[#8b5fbf] bg-purple-50 text-[#8b5fbf]'
+                        : 'border-pink-100 bg-[#fffafc] text-[#6b6e9e] hover:border-[#d8c4f2]'
                     }`}
                   >
-                    {kind}
+                    {facet.tag} ({facet.count})
                   </button>
                 )
               })}
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2 sm:min-w-[260px]">
-              <label htmlFor="cases-search" className="sr-only">
-                搜索案例关键词
-              </label>
-              <div className="relative flex-1">
-                <Search
-                  className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#b8bad8]"
-                  aria-hidden="true"
-                />
-                <input
-                  id="cases-search"
-                  type="search"
-                  maxLength={MAX_FILTER_QUERY_CHARS}
-                  value={query}
-                  onChange={(event) => setQuery(event.target.value)}
-                  placeholder="搜索技术栈或关键词（如 RAG / KV）"
-                  className="w-full rounded-2xl border border-pink-100 bg-[#fffafc] py-2 pl-9 pr-3 text-base text-[#2e3060] outline-none placeholder:text-[#b8bad8] focus:border-[#f27dab] focus:bg-white sm:text-xs"
-                />
-              </div>
-              {hasActiveFilter && (
-                <button
-                  type="button"
-                  data-cases-reset
-                  onClick={handleReset}
-                  className="inline-flex items-center gap-1 rounded-2xl border border-[#e8dff0] px-3 py-2 text-xs font-semibold text-[#8b8fd0] transition-colors hover:border-[#f27dab] hover:text-[#e2548f]"
-                >
-                  <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-                  重置
-                </button>
-              )}
             </div>
           </div>
 
