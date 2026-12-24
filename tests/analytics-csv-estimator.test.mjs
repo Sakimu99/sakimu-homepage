@@ -39,7 +39,16 @@ import {
   sanitizeBriefText,
 } from '../shared/brief.js'
 import {
+  MAX_CASE_COMPARE,
+  buildCaseComparisonMatrix,
+  buildCompareContactHref,
+  normalizeCaseCompareIds,
+  toggleCaseCompare,
+} from '../shared/case-compare.js'
+import {
   MAX_CSV_EXPORT_ROWS,
+  MAX_EXECUTIVE_DIGEST_BYTES,
+  buildAdminExecutiveDigestMarkdown,
   buildFilteredOrdersCsv,
   buildOrdersCsv,
   computeConversionLatencyAndTierFunnel,
@@ -1067,5 +1076,171 @@ describe('case-study & admin order filter helpers', () => {
     assert.equal(funnel.tiers[1].netPaidCents, 2500)
     assert.equal(funnel.tiers[1].netPaidAmount, '25.00')
     assert.equal(funnel.tiers[1].medianLatencyMinutes, 6)
+  })
+
+  it('manages bounded 2-case comparison queue (dedup, FIFO replacement, 5 rows, /contact brief href)', () => {
+    const cases = [
+      {
+        id: 'studio-site',
+        name: '咲梦工作室官网',
+        kind: '品牌站点',
+        typicalCycle: '7 ~ 14 工作日',
+        highlights: ['多页面结构', '在线定金'],
+        stack: ['React 19', 'TypeScript', 'Cloudflare Pages'],
+        briefPreset: { projectType: '网站 / 官网', scale: '标准业务版', timeline: '常规排期 (3~6 周)', budget: '¥5,000 ~ ¥1万' },
+      },
+      {
+        id: 'payment-admin',
+        name: '在线支付与订单后台',
+        kind: '支付模块',
+        typicalCycle: '2 ~ 4 周',
+        highlights: ['RSA2 签名', '自动补录'],
+        stack: ['Node.js', 'Cloudflare Pages', 'KV'],
+        briefPreset: { projectType: '管理系统', scale: '标准业务版', timeline: '常规排期 (3~6 周)', budget: '¥1万 ~ ¥3万' },
+      },
+      {
+        id: 'ai-rag-demo',
+        name: 'AI 知识库问答样例',
+        kind: 'AI 应用',
+        typicalCycle: '3 ~ 6 周',
+        highlights: ['文档切片', '带出处回答'],
+        stack: ['RAG', '向量检索'],
+        briefPreset: { projectType: 'AI 应用', scale: '标准业务版', timeline: '常规排期 (3~6 周)', budget: '¥1万 ~ ¥3万' },
+      },
+    ]
+
+    assert.equal(MAX_CASE_COMPARE, 2)
+    assert.deepEqual(normalizeCaseCompareIds(['studio-site', 'studio-site', 'unknown', 'payment-admin', 'ai-rag-demo'], cases), [
+      'studio-site',
+      'payment-admin',
+    ])
+
+    const s1 = toggleCaseCompare([], 'studio-site', cases)
+    assert.equal(s1.action, 'added')
+    assert.deepEqual(s1.ids, ['studio-site'])
+
+    const s2 = toggleCaseCompare(s1.ids, 'payment-admin', cases)
+    assert.equal(s2.action, 'added')
+    assert.deepEqual(s2.ids, ['studio-site', 'payment-admin'])
+
+    // 3rd selection FIFO-replaces oldest to stay strictly <= 2
+    const s3 = toggleCaseCompare(s2.ids, 'ai-rag-demo', cases)
+    assert.equal(s3.action, 'replaced')
+    assert.equal(s3.replacedId, 'studio-site')
+    assert.deepEqual(s3.ids, ['payment-admin', 'ai-rag-demo'])
+
+    // Toggle existing removes it cleanly; unknown ID ignored
+    const s4 = toggleCaseCompare(s3.ids, 'payment-admin', cases)
+    assert.equal(s4.action, 'removed')
+    assert.deepEqual(s4.ids, ['ai-rag-demo'])
+    assert.equal(toggleCaseCompare(s4.ids, 'nonexistent', cases).action, 'ignored')
+
+    const matrix = buildCaseComparisonMatrix(['studio-site', 'payment-admin'], cases)
+    assert.equal(matrix.ready, true)
+    assert.equal(matrix.rows.length, 5)
+    assert.deepEqual(matrix.sharedStack, ['Cloudflare Pages'])
+    assert.ok(matrix.contactHref.startsWith('/contact?brief_type='))
+    assert.ok(matrix.contactHref.endsWith('#brief-builder'))
+    assert.equal(buildCompareContactHref([]), '/contact#brief-builder')
+  })
+
+  it('builds sanitized PII-free Admin executive digest Markdown with integer-cent metrics, escaping, and 32 KiB cap', () => {
+    const refNow = Date.parse('2026-12-25T12:00:00.000Z')
+    const empty = buildAdminExecutiveDigestMarkdown([], { nowMs: refNow })
+    assert.equal(empty.totalOrders, 0)
+    assert.equal(empty.netPaidAmount, '0.00')
+    assert.equal(empty.stalePendingCount, 0)
+    assert.ok(empty.markdown.includes('暂无订单记录'))
+
+    const orders = [
+      {
+        out_trade_no: 'SM202612240001',
+        status: 'PAID',
+        amount: '10.00',
+        created_at: '2026-12-24T10:00:00.000Z',
+        paid_at: '2026-12-24T10:05:00.000Z',
+        buyer: {
+          name: '绝密客户张三',
+          contact: 'secret.client@example.com / 13800138000',
+          type: 'AI <script>|`应用`',
+          remark: '不要泄露任何客户备注内容',
+        },
+      },
+      {
+        out_trade_no: 'SM202612240002',
+        status: 'PARTIALLY_REFUNDED',
+        amount: '20.00',
+        refunded_amount: '5.00',
+        created_at: '2026-12-24T10:00:00.000Z',
+        paid_at: '2026-12-24T10:15:00.000Z',
+        buyer: {
+          name: '李四',
+          contact: '13912345678',
+          type: '管理系统',
+          remark: '内部测试备注',
+        },
+      },
+      {
+        out_trade_no: 'SM202612220003',
+        status: 'PENDING',
+        amount: '5.00',
+        created_at: '2026-12-22T08:00:00.000Z', // > 24h stale pending
+        buyer: {
+          name: '王五',
+          contact: 'wangwu@corp.example',
+          type: '管理系统',
+          remark: '超时待跟进私密备注',
+        },
+      },
+    ]
+
+    const digest = buildAdminExecutiveDigestMarkdown(orders, {
+      nowMs: refNow,
+      windowLabel: '近 7 天 <img onerror=1>',
+      statusLabel: '全部订单',
+      stalePendingHours: 24,
+    })
+
+    assert.equal(digest.totalOrders, 3)
+    assert.equal(digest.paidOriginCount, 2)
+    assert.equal(digest.stalePendingCount, 1)
+    assert.equal(digest.netPaidAmount, '25.00')
+    assert.equal(digest.refundRatePct, 50)
+    assert.equal(digest.medianLatencyMinutes, 10)
+    assert.equal(digest.p95LatencyMinutes, 15)
+    assert.equal(digest.truncated, false)
+    assert.ok(digest.byteLength <= MAX_EXECUTIVE_DIGEST_BYTES)
+
+    // Markdown & HTML injection escaped cleanly
+    assert.ok(digest.markdown.includes('AI &lt;script&gt;\\|\\`应用\\`'))
+    assert.ok(digest.markdown.includes('近 7 天 &lt;img onerror=1&gt;'))
+    assert.ok(!digest.markdown.includes('<script>'))
+
+    // ZERO PII leakage (names, emails, phones, remarks, order numbers never appear!)
+    for (const secret of [
+      '绝密客户张三',
+      'secret.client@example.com',
+      '13800138000',
+      '不要泄露任何客户备注内容',
+      '13912345678',
+      'wangwu@corp.example',
+      'SM202612240001',
+      'SM202612220003',
+    ]) {
+      assert.ok(!digest.markdown.includes(secret), `digest must not leak PII: ${secret}`)
+    }
+
+    // Codepoint-safe UTF-8 clamping when exceeding maxBytes (no U+FFFD replacement chars)
+    const manyTiers = Array.from({ length: 400 }, (_, i) => ({
+      status: 'PAID',
+      amount: '5.00',
+      created_at: '2026-12-24T10:00:00.000Z',
+      paid_at: '2026-12-24T10:02:00.000Z',
+      buyer: { type: `定制档位🚀-${i}-${'超长描述'.repeat(6)}` },
+    }))
+    const clamped = buildAdminExecutiveDigestMarkdown(manyTiers, { nowMs: refNow, maxBytes: 1024 })
+    assert.equal(clamped.truncated, true)
+    assert.ok(clamped.byteLength <= 1024)
+    assert.ok(!clamped.markdown.includes('\uFFFD'))
   })
 })

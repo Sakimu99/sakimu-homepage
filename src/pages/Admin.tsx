@@ -49,6 +49,7 @@ import {
   type AdminOrderSortKey,
 } from '../../shared/filters.js'
 import {
+  buildAdminExecutiveDigestMarkdown,
   buildFilteredOrdersCsv,
   computeConversionLatencyAndTierFunnel,
   computeFilteredShareSummary,
@@ -185,9 +186,11 @@ export default function Admin() {
   const [copiedOrderNo, setCopiedOrderNo] = useState('')
   const [copiedFollowUpOrderNo, setCopiedFollowUpOrderNo] = useState('')
   const [copiedReconciliation, setCopiedReconciliation] = useState(false)
+  const [copiedDigest, setCopiedDigest] = useState(false)
   const copyTimerRef = useRef<number | undefined>(undefined)
   const followUpTimerRef = useRef<number | undefined>(undefined)
   const reconcileTimerRef = useRef<number | undefined>(undefined)
+  const digestTimerRef = useRef<number | undefined>(undefined)
   const blobUrlsRef = useRef<Set<string>>(new Set())
   const blobTimersRef = useRef<Set<number>>(new Set())
   const [loading, setLoading] = useState(false)
@@ -250,6 +253,7 @@ export default function Admin() {
       if (copyTimerRef.current !== undefined) window.clearTimeout(copyTimerRef.current)
       if (followUpTimerRef.current !== undefined) window.clearTimeout(followUpTimerRef.current)
       if (reconcileTimerRef.current !== undefined) window.clearTimeout(reconcileTimerRef.current)
+      if (digestTimerRef.current !== undefined) window.clearTimeout(digestTimerRef.current)
       for (const timerId of timers) window.clearTimeout(timerId)
       timers.clear()
       for (const url of urls) URL.revokeObjectURL(url)
@@ -319,6 +323,7 @@ export default function Admin() {
     setCopiedOrderNo('')
     setCopiedFollowUpOrderNo('')
     setCopiedReconciliation(false)
+    setCopiedDigest(false)
     setDetailOrder(null)
     setBillUrl('')
     setNotice('')
@@ -533,6 +538,32 @@ export default function Admin() {
     }, 2200)
   }
 
+  async function handleCopyExecutiveDigest() {
+    const statusLabel = STATUS_OPTIONS.find((opt) => opt.value === status)?.label ?? '全部订单'
+    const windowLabel = DATE_WINDOW_OPTIONS.find((opt) => opt.value === dateWindow)?.label ?? '全部时间'
+    const digest = buildAdminExecutiveDigestMarkdown(filteredOrders, {
+      windowLabel,
+      statusLabel,
+      stalePendingHours: ORDER_AGING_WARN_HOURS,
+      nowMs,
+    })
+    const ok = await copyTextSafe(digest.markdown)
+    if (!ok) {
+      setError('无法自动复制经营周报，请检查浏览器剪贴板权限')
+      return
+    }
+    setError('')
+    setCopiedDigest(true)
+    setNotice(
+      `已复制脱敏经营周报 Markdown（${digest.totalOrders} 笔 · 净实收 ¥${digest.netPaidAmount} CNY · 超时待跟进 ${digest.stalePendingCount} 笔）`,
+    )
+    if (digestTimerRef.current !== undefined) window.clearTimeout(digestTimerRef.current)
+    digestTimerRef.current = window.setTimeout(() => {
+      setCopiedDigest(false)
+      digestTimerRef.current = undefined
+    }, 2200)
+  }
+
   return (
     <main className="min-h-screen bg-[#faf7fc]">
       <div className="mx-auto max-w-6xl px-4 py-10">
@@ -665,6 +696,19 @@ export default function Admin() {
                   onChange={(event) => setBillDate(event.target.value)}
                   className="rounded-2xl border border-pink-100 bg-white px-3 py-2.5 text-sm text-[#2e3060] outline-none focus:border-[#f27dab]"
                 />
+                <button
+                  type="button"
+                  data-admin-digest-copy
+                  onClick={() => void handleCopyExecutiveDigest()}
+                  className="inline-flex items-center gap-2 rounded-2xl border border-purple-200 bg-white px-4 py-2.5 text-sm font-semibold text-[#8b5fbf] transition-colors hover:border-[#8b5fbf] hover:bg-purple-50"
+                >
+                  {copiedDigest ? (
+                    <Check className="h-4 w-4 text-emerald-600" aria-hidden="true" />
+                  ) : (
+                    <Copy className="h-4 w-4" aria-hidden="true" />
+                  )}
+                  {copiedDigest ? '已复制周报' : '复制经营周报 (.md)'}
+                </button>
                 <button
                   type="button"
                   onClick={() => void handleExportCsv()}

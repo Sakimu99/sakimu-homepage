@@ -23,6 +23,11 @@ import {
 import { usePageMeta } from '@/hooks/usePageMeta'
 import { CAPABILITIES, CASES, type CaseItem } from '@/data/services'
 import { buildBriefDeepLink } from '../../shared/brief.js'
+import {
+  buildCaseComparisonMatrix,
+  MAX_CASE_COMPARE,
+  toggleCaseCompare,
+} from '../../shared/case-compare.js'
 import { extractCaseKinds, filterCases, MAX_FILTER_QUERY_CHARS } from '../../shared/filters.js'
 
 const CASE_KINDS = extractCaseKinds(CASES)
@@ -37,10 +42,16 @@ export default function Cases() {
   const [selectedKind, setSelectedKind] = useState('')
   const [query, setQuery] = useState('')
   const [activeCase, setActiveCase] = useState<CaseItem | null>(null)
+  const [compareIds, setCompareIds] = useState<string[]>([])
+  const [compareNotice, setCompareNotice] = useState('')
 
   const filteredCases = useMemo(
     () => filterCases(CASES, { kind: selectedKind, query }),
     [selectedKind, query],
+  )
+  const compareMatrix = useMemo(
+    () => buildCaseComparisonMatrix(compareIds, CASES),
+    [compareIds],
   )
 
   const hasActiveFilter = Boolean(selectedKind || query.trim())
@@ -48,6 +59,31 @@ export default function Cases() {
   function handleReset() {
     setSelectedKind('')
     setQuery('')
+  }
+
+  function handleToggleCompare(caseId: string) {
+    const result = toggleCaseCompare(compareIds, caseId, CASES)
+    setCompareIds(result.ids)
+    if (result.action === 'added') {
+      setCompareNotice(
+        result.ids.length >= MAX_CASE_COMPARE
+          ? `已选满 ${MAX_CASE_COMPARE} 个案例，下方已展开横向对比工作台`
+          : `已加入对比（${result.ids.length} / ${MAX_CASE_COMPARE}），再选 1 个案例即可并排对比`,
+      )
+    } else if (result.action === 'replaced') {
+      setCompareNotice(`对比上限为 ${MAX_CASE_COMPARE} 个，已自动替换为最新选中的 2 个案例`)
+    } else if (result.action === 'removed') {
+      setCompareNotice(
+        result.ids.length > 0
+          ? `已移出对比，当前剩余 ${result.ids.length} / ${MAX_CASE_COMPARE} 个案例`
+          : '已清空案例对比列表',
+      )
+    }
+  }
+
+  function handleClearCompare() {
+    setCompareIds([])
+    setCompareNotice('已清空案例对比列表')
   }
 
   return (
@@ -206,15 +242,31 @@ export default function Cases() {
                   </div>
 
                   <div className="mt-auto flex flex-wrap items-center justify-between gap-2 pt-5">
-                    <button
-                      type="button"
-                      data-case-detail={item.id}
-                      onClick={() => setActiveCase(item)}
-                      className="inline-flex items-center gap-1.5 rounded-full border border-[#f2c4d8] bg-[#fffafc] px-3.5 py-1.5 text-xs font-bold text-[#e2548f] transition-colors hover:border-[#e2548f] hover:bg-pink-50"
-                    >
-                      <Eye className="h-3.5 w-3.5" aria-hidden="true" />
-                      查看详情
-                    </button>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        data-case-detail={item.id}
+                        onClick={() => setActiveCase(item)}
+                        className="inline-flex items-center gap-1.5 rounded-full border border-[#f2c4d8] bg-[#fffafc] px-3.5 py-1.5 text-xs font-bold text-[#e2548f] transition-colors hover:border-[#e2548f] hover:bg-pink-50"
+                      >
+                        <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                        查看详情
+                      </button>
+                      <button
+                        type="button"
+                        data-case-compare-toggle={item.id}
+                        aria-pressed={compareIds.includes(item.id)}
+                        onClick={() => handleToggleCompare(item.id)}
+                        className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-bold transition-colors ${
+                          compareIds.includes(item.id)
+                            ? 'border-[#8b5fbf] bg-purple-50 text-[#8b5fbf]'
+                            : 'border-[#e8dff0] bg-white text-[#6b6e9e] hover:border-[#8b5fbf] hover:text-[#8b5fbf]'
+                        }`}
+                      >
+                        <Layers className="h-3.5 w-3.5" aria-hidden="true" />
+                        {compareIds.includes(item.id) ? '取消对比' : '加入对比'}
+                      </button>
+                    </div>
 
                     {item.link && (
                       item.link.href.startsWith('http') ? (
@@ -240,6 +292,92 @@ export default function Cases() {
                   </div>
                 </article>
               ))}
+            </div>
+          )}
+
+          <p
+            role="status"
+            aria-live="polite"
+            data-case-compare-status
+            className="mt-4 text-xs font-medium text-[#8b5fbf]"
+          >
+            {compareNotice}
+          </p>
+
+          {compareMatrix.cases.length > 0 && (
+            <div
+              data-case-compare-panel
+              className="mt-3 rounded-[1.75rem] border border-purple-100 bg-white p-5 shadow-sm sm:p-6"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <span className="text-[11px] font-bold tracking-[0.2em] text-[#8b5fbf]">CASE COMPARE</span>
+                  <h2 className="mt-1 text-base font-black text-[#2e3060]">
+                    案例横向对比工作台（已选 {compareMatrix.cases.length} / {MAX_CASE_COMPARE}）
+                  </h2>
+                  <p className="mt-1 text-xs text-[#6b6e9e]">
+                    {compareMatrix.ready
+                      ? '已并排展开 5 项核心交付与技术维度，方便评估最适合你团队的落地方案。'
+                      : '再从上方任意案例卡片点击「加入对比」，即可生成并排对比表。'}
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    data-case-compare-clear
+                    onClick={handleClearCompare}
+                    className="inline-flex items-center gap-1 rounded-full border border-[#e8dff0] px-3.5 py-2 text-xs font-semibold text-[#6b6e9e] transition-colors hover:border-[#f27dab] hover:text-[#e2548f]"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                    清空对比
+                  </button>
+                  {compareMatrix.ready && (
+                    <Link
+                      to={compareMatrix.contactHref}
+                      data-case-compare-cta
+                      className="inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-[#f27dab] to-[#8b5fbf] px-4 py-2 text-xs font-bold text-white shadow-sm transition-opacity hover:opacity-95"
+                    >
+                      参考这组案例发起咨询
+                      <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                    </Link>
+                  )}
+                </div>
+              </div>
+
+              {compareMatrix.ready && (
+                <div className="mt-4 overflow-x-auto">
+                  <table
+                    data-case-compare-table
+                    className="w-full min-w-[560px] border-collapse text-left text-xs"
+                  >
+                    <thead>
+                      <tr className="border-b border-pink-100 text-[#8b8fd0]">
+                        <th className="w-36 py-2.5 pr-3 font-bold">对比维度</th>
+                        {compareMatrix.cases.map((item) => (
+                          <th key={item.id} className="py-2.5 px-3 font-black text-[#2e3060]">
+                            {item.name}
+                          </th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {compareMatrix.rows.map((row) => (
+                        <tr key={row.key} data-case-compare-row={row.key} className="border-b border-pink-50 align-top">
+                          <th scope="row" className="py-2.5 pr-3 font-bold text-[#4b4e9b]">
+                            {row.label}
+                          </th>
+                          {row.values.map((val, idx) => (
+                            <td key={`${row.key}-${compareMatrix.cases[idx]?.id ?? idx}`} className="py-2.5 px-3 leading-relaxed text-[#6b6e9e]">
+                              {val}
+                            </td>
+                          ))}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
             </div>
           )}
         </div>

@@ -118,3 +118,34 @@ export declare function computePeriodComparison(
 export declare function computeConversionLatencyAndTierFunnel(
   orders?: readonly unknown[],
 ): ConversionLatencyAndTierFunnel
+
+export declare const MAX_EXECUTIVE_DIGEST_BYTES: number
+
+export interface AdminExecutiveDigestOptions {
+  siteName?: string
+  windowLabel?: string
+  statusLabel?: string
+  stalePendingHours?: number
+  nowMs?: number
+  maxBytes?: number
+}
+
+export interface AdminExecutiveDigestResult {
+  markdown: string
+  byteLength: number
+  truncated: boolean
+  totalOrders: number
+  paidOriginCount: number
+  pendingCount: number
+  stalePendingCount: number
+  netPaidAmount: string
+  refundRatePct: number
+  medianLatencyMinutes: number | null
+  p95LatencyMinutes: number | null
+  tierCount: number
+}
+
+export declare function buildAdminExecutiveDigestMarkdown(
+  orders?: readonly unknown[],
+  options?: AdminExecutiveDigestOptions,
+): AdminExecutiveDigestResult

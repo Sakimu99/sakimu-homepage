@@ -329,6 +329,18 @@ async function runWithNodePlaywright(chromium, origin) {
           await page.locator('[data-case-dialog]', { hasText: '技术架构要点' }).waitFor({ timeout: 5000 })
           await page.keyboard.press('Escape')
           await page.locator('[data-case-dialog]').waitFor({ state: 'detached', timeout: 5000 })
+
+          // 双案例横向对比工作台 E2E（选中 2 个 -> 展开 5 维对比表 + /contact CTA -> 清空）
+          await page.click('[data-case-compare-toggle="studio-site"]')
+          await page.click('[data-case-compare-toggle="ai-rag-demo"]')
+          const compareRows = await page.locator('[data-case-compare-table] [data-case-compare-row]').count()
+          const compareCtaHref = (await page.locator('[data-case-compare-cta]').getAttribute('href')) || ''
+          const compareOvf = await page.evaluate(() => Math.max(0, document.documentElement.scrollWidth - window.innerWidth))
+          await page.click('[data-case-compare-clear]')
+          const compareGone = (await page.locator('[data-case-compare-panel]').count()) === 0
+          if (compareRows !== 5 || !compareCtaHref.startsWith('/contact?brief_type=') || compareOvf > 0 || !compareGone) {
+            failures.push(`${vpName} /cases compare workbench failed (rows=${compareRows}, href=${compareCtaHref}, ovf=${compareOvf}, cleared=${compareGone})`)
+          }
         }
 
         checks += 1
@@ -598,6 +610,9 @@ async function runWithNodePlaywright(chromium, origin) {
     await e2ePage.click('[data-admin-copy-reconciliation]')
     await e2ePage.locator('[data-admin-copy-reconciliation]', { hasText: '已复制汇总' }).waitFor({ timeout: 5000 })
     await e2ePage.locator('[role="status"]', { hasText: '已复制财务对账汇总' }).waitFor({ timeout: 5000 })
+    await e2ePage.click('[data-admin-digest-copy]')
+    await e2ePage.locator('[data-admin-digest-copy]', { hasText: '已复制周报' }).waitFor({ timeout: 5000 })
+    await e2ePage.locator('[role="status"]', { hasText: '已复制脱敏经营周报 Markdown' }).waitFor({ timeout: 5000 })
     await e2ePage.click('[data-admin-export-filtered-csv]')
     await e2ePage.locator('[role="status"]', { hasText: '已导出当前筛选 CSV（1 条' }).waitFor({ timeout: 5000 })
     await e2ePage.click('[data-compare-days="30"]')
@@ -850,6 +865,15 @@ with sync_playwright() as p:
                 page.locator('[data-case-dialog]', has_text="技术架构要点").wait_for(timeout=5000)
                 page.keyboard.press("Escape")
                 page.locator('[data-case-dialog]').wait_for(state="detached", timeout=5000)
+                page.click('[data-case-compare-toggle="studio-site"]')
+                page.click('[data-case-compare-toggle="ai-rag-demo"]')
+                cmp_rows = page.locator('[data-case-compare-table] [data-case-compare-row]').count()
+                cmp_href = page.locator('[data-case-compare-cta]').get_attribute("href") or ""
+                cmp_ovf = page.evaluate("() => Math.max(0, document.documentElement.scrollWidth - window.innerWidth)")
+                page.click('[data-case-compare-clear]')
+                cmp_gone = page.locator('[data-case-compare-panel]').count() == 0
+                if cmp_rows != 5 or not cmp_href.startswith("/contact?brief_type=") or cmp_ovf > 0 or not cmp_gone:
+                    failures.append(f"{vp_name} /cases compare workbench failed (rows={cmp_rows}, href={cmp_href}, ovf={cmp_ovf}, cleared={cmp_gone})")
 
             checks += 1
             errs = []
@@ -1052,6 +1076,9 @@ with sync_playwright() as p:
     e2e_page.click('[data-admin-copy-reconciliation]')
     e2e_page.locator('[data-admin-copy-reconciliation]', has_text="已复制汇总").wait_for(timeout=5000)
     e2e_page.locator('[role="status"]', has_text="已复制财务对账汇总").wait_for(timeout=5000)
+    e2e_page.click('[data-admin-digest-copy]')
+    e2e_page.locator('[data-admin-digest-copy]', has_text="已复制周报").wait_for(timeout=5000)
+    e2e_page.locator('[role="status"]', has_text="已复制脱敏经营周报 Markdown").wait_for(timeout=5000)
     e2e_page.click('[data-admin-export-filtered-csv]')
     e2e_page.locator('[role="status"]', has_text="已导出当前筛选 CSV（1 条").wait_for(timeout=5000)
     e2e_page.click('[data-compare-days="30"]')

@@ -517,3 +517,166 @@ export function computeConversionLatencyAndTierFunnel(orders = []) {
     tiers,
   }
 }
+
+export const MAX_EXECUTIVE_DIGEST_BYTES = 32_768
+const DEFAULT_STALE_PENDING_HOURS = 24
+const MS_PER_HOUR = 60 * 60 * 1000
+const EMAIL_PII_RE = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g
+const PHONE_PII_RE = /(?:\+?\d[\d\s-]{6,}\d)/g
+
+function sanitizeDigestInline(raw, maxLen = 96) {
+  const str = String(raw ?? '')
+  let cleaned = ''
+  for (let i = 0; i < str.length; i += 1) {
+    const code = str.charCodeAt(i)
+    if ((code >= 0 && code <= 31) || (code >= 127 && code <= 159)) {
+      cleaned += ' '
+    } else {
+      cleaned += str[i]
+    }
+  }
+  const redacted = cleaned
+    .replace(EMAIL_PII_RE, '[REDACTED]')
+    .replace(PHONE_PII_RE, '[REDACTED]')
+    .replace(/\s+/g, ' ')
+    .trim()
+  const bounded = Array.from(redacted).slice(0, maxLen).join('')
+  return bounded
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('|', '\\|')
+    .replaceAll('`', '\\`')
+    .replaceAll('[', '\\[')
+    .replaceAll(']', '\\]')
+}
+
+function clampUtf8CodePoints(text, maxBytes) {
+  const encoder = new TextEncoder()
+  const rawBytes = encoder.encode(text)
+  if (rawBytes.byteLength <= maxBytes) {
+    return { text, byteLength: rawBytes.byteLength, truncated: false }
+  }
+  const suffix = '\n\n> （已按 32 KiB 上限安全截断）\n'
+  const suffixBytes = encoder.encode(suffix).byteLength
+  const budget = Math.max(0, maxBytes - suffixBytes)
+  let used = 0
+  let out = ''
+  for (const ch of text) {
+    const chLen = encoder.encode(ch).byteLength
+    if (used + chLen > budget) break
+    out += ch
+    used += chLen
+  }
+  const finalText = `${out.trimEnd()}${suffix}`
+  return {
+    text: finalText,
+    byteLength: encoder.encode(finalText).byteLength,
+    truncated: true,
+  }
+}
+
+function formatLatencyValue(minutes) {
+  if (minutes === null || minutes === undefined || !Number.isFinite(minutes)) return '暂无样本'
+  return `${Number(minutes).toFixed(1)} 分钟`
+}
+
+/**
+ * 生成脱敏的后台经营周报 Markdown 摘要（严格整数分净收/退款率、中位数/P95 转化时效、档位漏斗与超时待跟进统计；
+ * 强制屏蔽所有客户邮箱/手机号/姓名/备注等 PII 明文，转义 Markdown/HTML 注入，并限制 <= 32 KiB UTF-8 码点安全截断）。
+ */
+export function buildAdminExecutiveDigestMarkdown(orders = [], options = {}) {
+  const list = Array.isArray(orders) ? orders.filter((o) => o && typeof o === 'object') : []
+  const refNow = typeof options.nowMs === 'number' && Number.isFinite(options.nowMs) ? options.nowMs : Date.now()
+  const staleHours =
+    typeof options.stalePendingHours === 'number' && Number.isFinite(options.stalePendingHours) && options.stalePendingHours > 0
+      ? options.stalePendingHours
+      : DEFAULT_STALE_PENDING_HOURS
+  const maxBytes =
+    typeof options.maxBytes === 'number' && Number.isFinite(options.maxBytes) && options.maxBytes >= 256
+      ? Math.min(Math.trunc(options.maxBytes), MAX_EXECUTIVE_DIGEST_BYTES)
+      : MAX_EXECUTIVE_DIGEST_BYTES
+
+  const siteName = sanitizeDigestInline(options.siteName || '咲梦信息科技工作室', 64) || '咲梦信息科技工作室'
+  const windowLabel = sanitizeDigestInline(options.windowLabel || '全部时间', 48) || '全部时间'
+  const statusLabel = sanitizeDigestInline(options.statusLabel || '全部订单', 48) || '全部订单'
+
+  const net = computeRefundAndNetMetrics(list)
+  const funnel = computeConversionLatencyAndTierFunnel(list)
+
+  let pendingCount = 0
+  let stalePendingCount = 0
+  let closedCount = 0
+  const staleThresholdMs = staleHours * MS_PER_HOUR
+
+  for (const order of list) {
+    if (order.status === 'PENDING') {
+      pendingCount += 1
+      if (typeof order.created_at === 'string' && order.created_at) {
+        const createdMs = Date.parse(order.created_at)
+        if (Number.isFinite(createdMs) && refNow - createdMs >= staleThresholdMs) {
+          stalePendingCount += 1
+        }
+      }
+    } else if (order.status === 'CLOSED') {
+      closedCount += 1
+    }
+  }
+
+  const totalOrders = list.length
+  const conversionRatePct = totalOrders > 0 ? Number(((net.paidOriginCount / totalOrders) * 100).toFixed(1)) : 0
+  const generatedIso = new Date(refNow).toISOString().slice(0, 16).replace('T', ' ')
+
+  const lines = [
+    `# ${siteName} · 经营周报摘要（脱敏版）`,
+    '',
+    `- 统计窗口：${windowLabel} · 状态范围：${statusLabel} · 生成时间（UTC）：${generatedIso}`,
+    '- 隐私说明：本报告仅汇总聚合经营指标，已屏蔽全部客户姓名、邮箱、手机号、备注与订单号明文。',
+    '',
+    '## 1. 核心营收与转化指标',
+    '',
+    '| 指标 | 数值 |',
+    '| --- | --- |',
+    `| 订单总量 | ${totalOrders} 笔（已付款 ${net.paidOriginCount} · 待支付 ${pendingCount} · 已关闭 ${closedCount}） |`,
+    `| 整体付款转化率 | ${conversionRatePct.toFixed(1)}% |`,
+    `| 累计实收（含已退） | ¥${net.grossPaidAmount} CNY |`,
+    `| 累计退款 | ¥${net.refundedAmount} CNY（退款率 ${net.refundRatePct.toFixed(1)}% · 金额退款率 ${net.refundAmountRatePct.toFixed(1)}%） |`,
+    `| 净实收 | ¥${net.netPaidAmount} CNY |`,
+    `| 平均客单价 (AOV / 净 AOV) | ¥${net.aovAmount} / ¥${net.netAovAmount} CNY |`,
+    `| 支付转化时效（中位数 / P95 / 均值） | ${formatLatencyValue(funnel.medianMinutes)} / ${formatLatencyValue(funnel.p95Minutes)} / ${formatLatencyValue(funnel.avgMinutes)} |`,
+    `| 超时待跟进订单（>${staleHours}h 待支付） | ${stalePendingCount} 笔 |`,
+    '',
+    '## 2. 服务档位转化漏斗',
+    '',
+  ]
+
+  if (funnel.tiers.length === 0) {
+    lines.push('> 当前筛选窗口内暂无订单记录。', '')
+  } else {
+    lines.push('| 服务档位 | 总订单 | 已付款 | 转化率 | 净实收 (CNY) | 中位支付耗时 |')
+    lines.push('| --- | ---: | ---: | ---: | ---: | ---: |')
+    for (const row of funnel.tiers) {
+      const safeTier = sanitizeDigestInline(row.tier, 48) || '未分类'
+      lines.push(
+        `| ${safeTier} | ${row.totalOrders} | ${row.paidCount} | ${row.conversionPct.toFixed(1)}% | ¥${row.netPaidAmount} | ${formatLatencyValue(row.medianLatencyMinutes)} |`,
+      )
+    }
+    lines.push('')
+  }
+
+  const clamped = clampUtf8CodePoints(`${lines.join('\n')}\n`, maxBytes)
+  return {
+    markdown: clamped.text,
+    byteLength: clamped.byteLength,
+    truncated: clamped.truncated,
+    totalOrders,
+    paidOriginCount: net.paidOriginCount,
+    pendingCount,
+    stalePendingCount,
+    netPaidAmount: net.netPaidAmount,
+    refundRatePct: net.refundRatePct,
+    medianLatencyMinutes: funnel.medianMinutes,
+    p95LatencyMinutes: funnel.p95Minutes,
+    tierCount: funnel.tiers.length,
+  }
+}
