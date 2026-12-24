@@ -45,6 +45,7 @@ import {
   type AdminDateWindow,
   type AdminOrderSortKey,
 } from '../../shared/filters.js'
+import { computeProjectTypeBreakdown } from '../../shared/order-analytics.js'
 
 const TOKEN_KEY = 'sakimu.admin.token'
 
@@ -394,6 +395,7 @@ export default function Admin() {
   )
 
   const filteredSummary = useMemo(() => summarizeFilteredOrders(filteredOrders), [filteredOrders])
+  const typeBreakdown = useMemo(() => computeProjectTypeBreakdown(filteredOrders), [filteredOrders])
 
   return (
     <main className="min-h-screen bg-[#faf7fc]">
@@ -642,6 +644,53 @@ export default function Admin() {
                   </div>
                 ))}
               </div>
+            )}
+
+            {typeBreakdown.items.length > 0 && (
+              <section
+                aria-label="按业务类型转化与营收拆解"
+                data-admin-type-breakdown
+                className="mt-4 rounded-3xl border border-pink-100 bg-white p-4 shadow-sm sm:p-5"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="text-xs font-black tracking-wide text-[#2e3060]">
+                    按业务类型转化与营收拆解（当前筛选窗口）
+                  </h2>
+                  <span className="text-[11px] font-semibold text-[#8b8fd0]">
+                    共 {typeBreakdown.items.length} 类 · {typeBreakdown.totalOrders} 单 · 已支付 ¥{typeBreakdown.totalPaidAmount}
+                  </span>
+                </div>
+                <div className="mt-3 grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+                  {typeBreakdown.items.map((item) => (
+                    <div
+                      key={item.projectType}
+                      data-breakdown-type={item.projectType}
+                      className="min-w-0 rounded-2xl border border-pink-50 bg-[#fffafc] p-3"
+                    >
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <span className="truncate font-bold text-[#2e3060]">{item.projectType}</span>
+                        <span className="shrink-0 font-mono font-bold text-[#e2548f]">
+                          ¥{item.paidAmount}
+                        </span>
+                      </div>
+                      <div className="mt-1.5 flex flex-wrap items-center justify-between gap-1 text-[11px] text-[#6b6e9e]">
+                        <span>
+                          订单 {item.totalCount} · 已支付 {item.paidCount}
+                        </span>
+                        <span>
+                          转化 {item.conversionPct.toFixed(1)}% · 占比 {item.revenueSharePct.toFixed(1)}%
+                        </span>
+                      </div>
+                      <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-pink-100" aria-hidden="true">
+                        <div
+                          className="h-full rounded-full bg-gradient-to-r from-[#f27dab] to-[#8b5fbf]"
+                          style={{ width: `${Math.min(100, Math.max(0, item.revenueSharePct))}%` }}
+                        />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </section>
             )}
 
             {error && (

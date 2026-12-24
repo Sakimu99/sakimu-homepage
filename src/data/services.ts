@@ -185,38 +185,113 @@ export const PRICING_NOTES = [
 ]
 
 export type CaseItem = {
+  id: string
   name: string
   kind: string
+  typicalCycle: string
   summary: string
   highlights: string[]
+  architecture: string[]
+  deliverables: string[]
   stack: string[]
+  briefPreset: {
+    projectType: string
+    scale: string
+    timeline: string
+    budget: string
+    goal: string
+    reference: string
+  }
   link?: { label: string; href: string }
 }
 
 /** 交付样例：均为工作室自研 / 自有站点，不含客户隐私信息 */
 export const CASES: CaseItem[] = [
   {
+    id: 'studio-site',
     name: '咲梦工作室官网',
     kind: '品牌站点',
+    typicalCycle: '7 ~ 14 工作日',
     summary: '你现在看到的这个站点：品牌首页 + 服务报价 + 在线定金 + 运营后台，一套代码同时跑 Node 与 Cloudflare。',
     highlights: ['首页/服务/案例/联系多页面结构', '支付宝定金在线支付与后台对账', '移动端单独适配，无第三方 UI 框架依赖'],
+    architecture: [
+      'React 19 路由级懒加载分包，主包严控 <= 275 kB 且全站零横向溢出',
+      '双运行时同构 API 层（Node Express + Cloudflare Pages Functions 共享核心逻辑）',
+      '严格 CSP / noindex / 缓存头全链路一致性校验 + 离线 Playwright 回归门禁',
+    ],
+    deliverables: [
+      '前后端完整 TypeScript/ESM 源码与构建脚本',
+      'SEO 元数据、Sitemap、Robots 与品牌视觉资产',
+      'Cloudflare Pages / 独立服务器部署文档',
+      '上线后 30 天免费缺陷质保与交接培训',
+    ],
     stack: ['React 19', 'TypeScript', 'Vite', 'Tailwind', 'Cloudflare Pages'],
+    briefPreset: {
+      projectType: '网站 / 官网',
+      scale: '标准业务版',
+      timeline: '常规排期 (3~6 周)',
+      budget: '¥5,000 ~ ¥1万',
+      goal: '搭建高转化品牌官网，包含服务报价展示与在线咨询/定金转化闭环',
+      reference: '咲梦工作室官网 (sakimu.cn)',
+    },
     link: { label: 'sakimu.cn', href: '/' },
   },
   {
+    id: 'payment-admin',
     name: '在线支付与订单后台',
     kind: '支付模块',
+    typicalCycle: '2 ~ 4 周',
     summary: '电脑网站支付 + 手机网站支付双通道，含下单、回调验签、主动查单、退款、对账单下载与运营后台。',
     highlights: ['RSA2 签名与通知验签自研实现', '订单缺失时按通知自动补录', '桌面 / 移动按 UA 自动切换收银台'],
+    architecture: [
+      '基于 Web Crypto API 的零外部加密库 RSA2 加签与回调验签，兼容边缘与 Node 环境',
+      '单调订单状态机 + 幂等退款流水 + 审计事件时间线防重复入账',
+      '防公式注入（OWASP CWE-1236）CSV 导出与按业务类型整数分营收分析',
+    ],
+    deliverables: [
+      '支付宝 PC/H5 双通道下单、验签、查单与退款完整模块',
+      '独立运营管理后台（检索、筛选、对账单下载与审计时间线）',
+      '自动化单元测试 + 边缘/Node 双运行时自检脚本',
+      '商户密钥安全隔离配置与上线联调手册',
+    ],
     stack: ['Node.js', 'Cloudflare Functions', 'KV', 'Web Crypto'],
+    briefPreset: {
+      projectType: '管理系统',
+      scale: '标准业务版',
+      timeline: '常规排期 (3~6 周)',
+      budget: '¥1万 ~ ¥3万',
+      goal: '接入在线支付收单与订单运营后台，支持回调验签、退款与财务对账导出',
+      reference: '在线支付与订单后台样例',
+    },
     link: { label: '查看定金入口', href: '/#deposit' },
   },
   {
+    id: 'ai-rag-demo',
     name: 'AI 知识库问答样例',
     kind: 'AI 应用',
+    typicalCycle: '3 ~ 6 周',
     summary: '面向中小团队的内部知识库助手：文档切片入库、检索增强、带出处的多轮问答。',
     highlights: ['文档解析与切片策略可配置', '回答带原文出处，可回溯', '按调用量控制成本上限'],
+    architecture: [
+      '可配置文档解析与语义切片管线，支持增量更新与段落级引用溯源',
+      '混合检索（向量 + 关键词）+ Function Calling 工具编排与流式响应',
+      '多级速率限制、Token 预算告警与脱敏审计日志，保障企业数据合规',
+    ],
+    deliverables: [
+      '知识库导入管线与多轮对话前端/后端完整源码',
+      '提示词工程手册、评测集与召回率调优记录',
+      '模型路由与按调用量估算的成本控制方案',
+      '私有化部署说明与 30 天效果调优质保',
+    ],
     stack: ['RAG', '向量检索', 'Function Calling', '流式输出'],
+    briefPreset: {
+      projectType: 'AI 应用',
+      scale: '标准业务版',
+      timeline: '常规排期 (3~6 周)',
+      budget: '¥1万 ~ ¥3万',
+      goal: '落地团队内部 AI 知识库问答助手，支持文档溯源、多轮对话与成本可控',
+      reference: 'AI 知识库问答样例',
+    },
   },
 ]
 

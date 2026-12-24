@@ -1,9 +1,28 @@
 import { useMemo, useState } from 'react'
 import { Link } from 'react-router'
-import { ArrowRight, ArrowUpRight, Flower2, Layers, RotateCcw, Search } from 'lucide-react'
+import {
+  ArrowRight,
+  ArrowUpRight,
+  CheckCircle2,
+  Cpu,
+  Eye,
+  Flower2,
+  Layers,
+  PackageCheck,
+  RotateCcw,
+  Search,
+} from 'lucide-react'
 import PageShell from '@/components/PageShell'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
 import { usePageMeta } from '@/hooks/usePageMeta'
-import { CAPABILITIES, CASES } from '@/data/services'
+import { CAPABILITIES, CASES, type CaseItem } from '@/data/services'
+import { buildBriefDeepLink } from '../../shared/brief.js'
 import { extractCaseKinds, filterCases, MAX_FILTER_QUERY_CHARS } from '../../shared/filters.js'
 
 const CASE_KINDS = extractCaseKinds(CASES)
@@ -17,6 +36,7 @@ export default function Cases() {
 
   const [selectedKind, setSelectedKind] = useState('')
   const [query, setQuery] = useState('')
+  const [activeCase, setActiveCase] = useState<CaseItem | null>(null)
 
   const filteredCases = useMemo(
     () => filterCases(CASES, { kind: selectedKind, query }),
@@ -185,14 +205,24 @@ export default function Cases() {
                     ))}
                   </div>
 
-                  {item.link && (
-                    <div className="mt-auto pt-5">
-                      {item.link.href.startsWith('http') ? (
+                  <div className="mt-auto flex flex-wrap items-center justify-between gap-2 pt-5">
+                    <button
+                      type="button"
+                      data-case-detail={item.id}
+                      onClick={() => setActiveCase(item)}
+                      className="inline-flex items-center gap-1.5 rounded-full border border-[#f2c4d8] bg-[#fffafc] px-3.5 py-1.5 text-xs font-bold text-[#e2548f] transition-colors hover:border-[#e2548f] hover:bg-pink-50"
+                    >
+                      <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                      查看详情
+                    </button>
+
+                    {item.link && (
+                      item.link.href.startsWith('http') ? (
                         <a
                           href={item.link.href}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1.5 text-xs font-bold text-[#e2548f] hover:underline"
+                          className="inline-flex items-center gap-1.5 text-xs font-bold text-[#8b5fbf] hover:underline"
                         >
                           {item.link.label}
                           <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
@@ -200,14 +230,14 @@ export default function Cases() {
                       ) : (
                         <Link
                           to={item.link.href}
-                          className="inline-flex items-center gap-1.5 text-xs font-bold text-[#e2548f] hover:underline"
+                          className="inline-flex items-center gap-1.5 text-xs font-bold text-[#8b5fbf] hover:underline"
                         >
                           {item.link.label}
                           <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
                         </Link>
-                      )}
-                    </div>
-                  )}
+                      )
+                    )}
+                  </div>
                 </article>
               ))}
             </div>
@@ -258,6 +288,103 @@ export default function Cases() {
           </div>
         </div>
       </section>
+      <Dialog
+        open={Boolean(activeCase)}
+        onOpenChange={(open) => {
+          if (!open) setActiveCase(null)
+        }}
+      >
+        <DialogContent
+          data-case-dialog
+          className="max-h-[85vh] overflow-y-auto rounded-[1.75rem] border-pink-100 bg-white sm:max-w-xl"
+        >
+          {activeCase && (
+            <>
+              <DialogHeader>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="rounded-full bg-pink-50 px-3 py-1 text-[11px] font-bold text-[#e2548f]">
+                    {activeCase.kind}
+                  </span>
+                  <span className="rounded-full bg-purple-50 px-3 py-1 text-[11px] font-semibold text-[#8b5fbf]">
+                    参考周期：{activeCase.typicalCycle}
+                  </span>
+                </div>
+                <DialogTitle className="mt-2 text-xl font-black text-[#2e3060]">
+                  {activeCase.name}
+                </DialogTitle>
+                <DialogDescription className="text-xs leading-relaxed text-[#6b6e9e]">
+                  {activeCase.summary}
+                </DialogDescription>
+              </DialogHeader>
+
+              <div className="mt-2 space-y-5 text-xs">
+                <div className="rounded-2xl border border-pink-100 bg-[#fffafc] p-4">
+                  <div className="flex items-center gap-1.5 font-bold text-[#2e3060]">
+                    <Cpu className="h-4 w-4 text-[#e2548f]" aria-hidden="true" />
+                    技术架构要点
+                  </div>
+                  <ul className="mt-2.5 space-y-2 text-[#6b6e9e]">
+                    {activeCase.architecture.map((point) => (
+                      <li key={point} className="flex items-start gap-2 leading-relaxed">
+                        <Layers className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#8b5fbf]" aria-hidden="true" />
+                        <span>{point}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+
+                <div className="rounded-2xl border border-purple-100 bg-purple-50/40 p-4">
+                  <div className="flex items-center gap-1.5 font-bold text-[#2e3060]">
+                    <PackageCheck className="h-4 w-4 text-[#8b5fbf]" aria-hidden="true" />
+                    标准交付清单
+                  </div>
+                  <ul className="mt-2.5 space-y-2 text-[#4b4e9b]">
+                    {activeCase.deliverables.map((item) => (
+                      <li key={item} className="flex items-start gap-2 leading-relaxed">
+                        <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#e2548f]" aria-hidden="true" />
+                        <span>{item}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+
+                <div>
+                  <div className="font-bold text-[#2e3060]">核心技术栈</div>
+                  <div className="mt-2 flex flex-wrap gap-1.5">
+                    {activeCase.stack.map((tech) => (
+                      <span
+                        key={tech}
+                        className="rounded-lg border border-pink-100 bg-[#fff7fa] px-2.5 py-1 text-[11px] font-medium text-[#6b6e9e]"
+                      >
+                        {tech}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-end gap-2 border-t border-pink-100 pt-4">
+                  <button
+                    type="button"
+                    onClick={() => setActiveCase(null)}
+                    className="rounded-full border border-[#e8dff0] px-4 py-2 text-xs font-semibold text-[#6b6e9e] transition-colors hover:border-[#f27dab] hover:text-[#e2548f]"
+                  >
+                    关闭
+                  </button>
+                  <Link
+                    to={buildBriefDeepLink(activeCase.briefPreset)}
+                    data-case-to-brief={activeCase.id}
+                    onClick={() => setActiveCase(null)}
+                    className="inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-[#f27dab] to-[#8b5fbf] px-5 py-2 text-xs font-bold text-white shadow-sm transition-opacity hover:opacity-95"
+                  >
+                    按此类方案定制咨询
+                    <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                  </Link>
+                </div>
+              </div>
+            </>
+          )}
+        </DialogContent>
+      </Dialog>
     </PageShell>
   )
 }

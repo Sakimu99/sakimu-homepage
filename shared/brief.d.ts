@@ -1,5 +1,6 @@
 export declare const MAX_BRIEF_GOAL_CHARS: number
 export declare const MAX_BRIEF_REF_CHARS: number
+export declare const MAX_BRIEF_DEEP_LINK_QUERY_CHARS: number
 
 export interface BriefProjectTypeOption {
   readonly value: string
@@ -33,5 +34,17 @@ export declare const BRIEF_SCALES: readonly string[]
 export declare const BRIEF_TIMELINES: readonly string[]
 export declare const BRIEF_BUDGETS: readonly string[]
 
+export interface BriefDeepLinkPreset {
+  hasPreset: boolean
+  projectType: string | null
+  scale: string | null
+  timeline: string | null
+  budget: string | null
+  goal: string
+  reference: string
+}
+
 export declare function sanitizeBriefText(raw: unknown, maxChars?: number): string
 export declare function buildProjectBrief(input?: ProjectBriefInput): ProjectBriefResult
+export declare function buildBriefDeepLink(input?: ProjectBriefInput): string
+export declare function parseBriefDeepLink(search?: string): BriefDeepLinkPreset

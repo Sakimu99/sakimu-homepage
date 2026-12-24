@@ -5,6 +5,7 @@ import { buildEstimatorDeepLink } from './estimator.js'
 
 export const MAX_BRIEF_GOAL_CHARS = 300
 export const MAX_BRIEF_REF_CHARS = 160
+export const MAX_BRIEF_DEEP_LINK_QUERY_CHARS = 1024
 
 export const BRIEF_PROJECT_TYPES = Object.freeze([
   Object.freeze({ value: '网站 / 官网', estimatorTypeId: 'web-fullstack' }),
@@ -103,5 +104,81 @@ export function buildProjectBrief({
       projectTypeId: typeEntry.estimatorTypeId,
       target: 'estimator',
     }),
+  }
+}
+
+/**
+ * 构建带严格白名单参数的案例/页面 -> /contact 需求简报深链（纯相对路径，零多余请求）。
+ */
+export function buildBriefDeepLink({
+  projectType = '',
+  scale = '',
+  timeline = '',
+  budget = '',
+  goal = '',
+  reference = '',
+} = {}) {
+  const params = new URLSearchParams()
+  const safeType = TYPE_LOOKUP.has(projectType) ? projectType : BRIEF_PROJECT_TYPES[3].value
+  params.set('brief_type', safeType)
+
+  if (SCALE_SET.has(scale)) params.set('brief_scale', scale)
+  if (TIMELINE_SET.has(timeline)) params.set('brief_timeline', timeline)
+  if (BUDGET_SET.has(budget)) params.set('brief_budget', budget)
+
+  const safeGoal = sanitizeBriefText(goal, MAX_BRIEF_GOAL_CHARS)
+  if (safeGoal) params.set('brief_goal', safeGoal)
+
+  const safeRef = sanitizeBriefText(reference, MAX_BRIEF_REF_CHARS)
+  if (safeRef) params.set('brief_ref', safeRef)
+
+  return `/contact?${params.toString()}#brief-builder`
+}
+
+/**
+ * 严格白名单解析 /contact?brief_type=... 查询参数；自动清洗控制字符、裁剪长度并忽略恶意/未知参数。
+ */
+export function parseBriefDeepLink(search = '') {
+  const empty = {
+    hasPreset: false,
+    projectType: null,
+    scale: null,
+    timeline: null,
+    budget: null,
+    goal: '',
+    reference: '',
+  }
+  if (typeof search !== 'string' || !search || search.length > MAX_BRIEF_DEEP_LINK_QUERY_CHARS) {
+    return empty
+  }
+
+  const raw = search.startsWith('?') ? search.slice(1) : search
+  if (!raw) return empty
+  const params = new URLSearchParams(raw)
+
+  const rawType = params.get('brief_type')
+  const projectType = rawType && TYPE_LOOKUP.has(rawType) ? rawType : null
+
+  const rawScale = params.get('brief_scale')
+  const scale = rawScale && SCALE_SET.has(rawScale) ? rawScale : null
+
+  const rawTimeline = params.get('brief_timeline')
+  const timeline = rawTimeline && TIMELINE_SET.has(rawTimeline) ? rawTimeline : null
+
+  const rawBudget = params.get('brief_budget')
+  const budget = rawBudget && BUDGET_SET.has(rawBudget) ? rawBudget : null
+
+  const goal = sanitizeBriefText(params.get('brief_goal') ?? '', MAX_BRIEF_GOAL_CHARS)
+  const reference = sanitizeBriefText(params.get('brief_ref') ?? '', MAX_BRIEF_REF_CHARS)
+
+  const hasPreset = Boolean(projectType || scale || timeline || budget || goal || reference)
+  return {
+    hasPreset,
+    projectType,
+    scale,
+    timeline,
+    budget,
+    goal,
+    reference,
   }
 }

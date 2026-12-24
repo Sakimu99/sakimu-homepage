@@ -22,6 +22,7 @@ export const CSV_HEADERS = Object.freeze([
 const FORMULA_LEADING_RE = /^[=+\-@\t\r]/
 const FORMULA_TRIMMED_RE = /^[=+\-@]/
 const CSV_NEEDS_QUOTE_RE = /[",\r\n\t]/
+const PAID_REVENUE_STATUSES = new Set(['PAID', 'PARTIALLY_REFUNDED'])
 
 function toSafeInt(value) {
   const num = Number(value)
@@ -119,4 +120,77 @@ export function buildOrdersCsv(orders = [], statusLabels = {}) {
   }
 
   return `\uFEFF${rows.join('\r\n')}\r\n`
+}
+
+/**
+ * 按业务项目类型聚合订单转化漏斗与营收拆解（严格整数分计算，零浮点漂移；
+ * 按已支付营收降序 -> 已支付数降序 -> 总订单数降序 -> 类型名升序确定性排序）。
+ */
+export function computeProjectTypeBreakdown(orders = []) {
+  if (!Array.isArray(orders)) {
+    return {
+      totalOrders: 0,
+      totalPaidCount: 0,
+      totalPaidCents: 0,
+      totalPaidAmount: '0.00',
+      items: [],
+    }
+  }
+
+  const buckets = new Map()
+  let totalOrders = 0
+  let totalPaidCount = 0
+  let totalPaidCents = 0
+
+  for (const order of orders) {
+    if (!order || typeof order !== 'object') continue
+    const buyer = order.buyer && typeof order.buyer === 'object' ? order.buyer : {}
+    const rawType = typeof buyer.type === 'string' ? buyer.type.trim() : ''
+    const projectType = rawType || '未分类'
+
+    let bucket = buckets.get(projectType)
+    if (!bucket) {
+      bucket = { projectType, totalCount: 0, paidCount: 0, paidCents: 0 }
+      buckets.set(projectType, bucket)
+    }
+
+    totalOrders += 1
+    bucket.totalCount += 1
+
+    if (PAID_REVENUE_STATUSES.has(order.status)) {
+      const cents = toSafeAmountCents(order.amount)
+      totalPaidCount += 1
+      totalPaidCents += cents
+      bucket.paidCount += 1
+      bucket.paidCents += cents
+    }
+  }
+
+  const items = Array.from(buckets.values())
+    .map((bucket) => ({
+      projectType: bucket.projectType,
+      totalCount: bucket.totalCount,
+      paidCount: bucket.paidCount,
+      paidCents: bucket.paidCents,
+      paidAmount: (bucket.paidCents / 100).toFixed(2),
+      revenueSharePct:
+        totalPaidCents > 0 ? Number(((bucket.paidCents / totalPaidCents) * 100).toFixed(1)) : 0,
+      conversionPct:
+        bucket.totalCount > 0 ? Number(((bucket.paidCount / bucket.totalCount) * 100).toFixed(1)) : 0,
+    }))
+    .sort(
+      (a, b) =>
+        b.paidCents - a.paidCents ||
+        b.paidCount - a.paidCount ||
+        b.totalCount - a.totalCount ||
+        a.projectType.localeCompare(b.projectType, 'zh-CN'),
+    )
+
+  return {
+    totalOrders,
+    totalPaidCount,
+    totalPaidCents,
+    totalPaidAmount: (totalPaidCents / 100).toFixed(2),
+    items,
+  }
 }

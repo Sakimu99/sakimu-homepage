@@ -22,13 +22,17 @@ import {
 } from '../shared/filters.js'
 import {
   BRIEF_PROJECT_TYPES,
+  MAX_BRIEF_DEEP_LINK_QUERY_CHARS,
   MAX_BRIEF_GOAL_CHARS,
+  buildBriefDeepLink,
   buildProjectBrief,
+  parseBriefDeepLink,
   sanitizeBriefText,
 } from '../shared/brief.js'
 import {
   MAX_CSV_EXPORT_ROWS,
   buildOrdersCsv,
+  computeProjectTypeBreakdown,
   enrichAdminStats,
   escapeCsvField,
   sanitizeCsvCell,
@@ -381,5 +385,76 @@ describe('case-study & admin order filter helpers', () => {
     const fallback = buildProjectBrief({ projectType: 'invalid', scale: 'bad', timeline: 'bad', budget: 'bad' })
     assert.equal(fallback.projectType, 'AI 应用')
     assert.equal(sanitizeBriefText('a'.repeat(MAX_BRIEF_GOAL_CHARS + 50)).length, MAX_BRIEF_GOAL_CHARS)
+  })
+
+  it('builds and parses strictly whitelisted /cases -> /contact brief deep links and rejects tampered/oversized queries', () => {
+    const href = buildBriefDeepLink({
+      projectType: '管理系统',
+      scale: '标准业务版',
+      timeline: '常规排期 (3~6 周)',
+      budget: '¥1万 ~ ¥3万',
+      goal: '在线支付\x00与订单后台\n对账导出',
+      reference: '在线支付与订单后台样例',
+    })
+    assert.ok(href.startsWith('/contact?'))
+    assert.ok(href.endsWith('#brief-builder'))
+
+    const parsed = parseBriefDeepLink(href.slice(href.indexOf('?'), href.indexOf('#')))
+    assert.deepEqual(parsed, {
+      hasPreset: true,
+      projectType: '管理系统',
+      scale: '标准业务版',
+      timeline: '常规排期 (3~6 周)',
+      budget: '¥1万 ~ ¥3万',
+      goal: '在线支付与订单后台 对账导出',
+      reference: '在线支付与订单后台样例',
+    })
+
+    // Unknown/malicious values ignored; oversized query string rejected cleanly
+    const tampered = parseBriefDeepLink(
+      '?brief_type=<script>&brief_scale=huge&brief_timeline=never&brief_budget=free&evil=1',
+    )
+    assert.equal(tampered.hasPreset, false)
+    assert.equal(tampered.projectType, null)
+
+    const oversized = parseBriefDeepLink(`?brief_goal=${'x'.repeat(MAX_BRIEF_DEEP_LINK_QUERY_CHARS + 10)}`)
+    assert.equal(oversized.hasPreset, false)
+  })
+
+  it('computes integer-cent project-type revenue & conversion breakdown with deterministic ordering', () => {
+    assert.deepEqual(computeProjectTypeBreakdown(null), {
+      totalOrders: 0,
+      totalPaidCount: 0,
+      totalPaidCents: 0,
+      totalPaidAmount: '0.00',
+      items: [],
+    })
+
+    const breakdown = computeProjectTypeBreakdown([
+      { status: 'PAID', amount: '0.10', buyer: { type: 'AI 应用' } },
+      { status: 'PARTIALLY_REFUNDED', amount: '0.20', buyer: { type: 'AI 应用' } },
+      { status: 'PENDING', amount: '5.00', buyer: { type: 'AI 应用' } },
+      { status: 'PAID', amount: '15.00', buyer: { type: '管理系统' } },
+      { status: 'CLOSED', amount: '5.00', buyer: { type: '管理系统' } },
+      { status: 'PENDING', amount: '5.00', buyer: {} },
+    ])
+
+    assert.equal(breakdown.totalOrders, 6)
+    assert.equal(breakdown.totalPaidCount, 3)
+    assert.equal(breakdown.totalPaidCents, 1530)
+    assert.equal(breakdown.totalPaidAmount, '15.30')
+    assert.deepEqual(
+      breakdown.items.map((item) => item.projectType),
+      ['管理系统', 'AI 应用', '未分类'],
+    )
+    assert.equal(breakdown.items[0].paidAmount, '15.00')
+    assert.equal(breakdown.items[0].conversionPct, 50)
+    assert.equal(breakdown.items[0].revenueSharePct, 98)
+    assert.equal(breakdown.items[1].paidCents, 30)
+    assert.equal(breakdown.items[1].paidAmount, '0.30')
+    assert.equal(breakdown.items[1].conversionPct, 66.7)
+    assert.equal(breakdown.items[1].revenueSharePct, 2)
+    assert.equal(breakdown.items[2].paidCents, 0)
+    assert.equal(breakdown.items[2].conversionPct, 0)
   })
 })

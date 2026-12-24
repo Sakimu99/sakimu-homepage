@@ -286,6 +286,10 @@ async function runWithNodePlaywright(chromium, origin) {
           if ((await page.locator('[data-case-card]').count()) !== 3) {
             failures.push(`${vpName} /cases empty-state reset did not restore 3 cards`)
           }
+          await page.click('[data-case-detail="ai-rag-demo"]')
+          await page.locator('[data-case-dialog]', { hasText: '技术架构要点' }).waitFor({ timeout: 5000 })
+          await page.keyboard.press('Escape')
+          await page.locator('[data-case-dialog]').waitFor({ state: 'detached', timeout: 5000 })
         }
 
         checks += 1
@@ -352,6 +356,33 @@ async function runWithNodePlaywright(chromium, origin) {
       failures.push(`e2e: /services -> estimator deep-link failed (apiHits=${deepLinkApiHits}, rag=${ragPreselected})`)
     } else {
       console.log('  ✓ e2e     /services comparison -> estimator deep-link (0 API reqs)')
+    }
+
+    // /cases 详情抽屉 -> /contact 白名单预填简报（0 额外业务 API 请求）
+    await e2ePage.goto(`${origin}/cases`, { waitUntil: 'networkidle' })
+    let caseDeepApiHits = 0
+    const onCaseDeepReq = (req) => {
+      if (req.url().includes('/api/') && !req.url().includes('/api/deposit/config')) caseDeepApiHits += 1
+    }
+    e2ePage.on('request', onCaseDeepReq)
+    await e2ePage.click('[data-case-detail="payment-admin"]')
+    await e2ePage.locator('[data-case-dialog]', { hasText: '标准交付清单' }).waitFor({ timeout: 5000 })
+    await e2ePage.click('[data-case-to-brief="payment-admin"]')
+    await e2ePage.waitForURL(/\/contact\?brief_type=.*#brief-builder/, { timeout: 5000 })
+    await e2ePage.locator('[data-brief-prefilled]').waitFor({ timeout: 5000 })
+    const prefilledBtnState = await e2ePage.locator('[data-brief-type="管理系统"]').getAttribute('aria-pressed')
+    const prefilledPreview = (await e2ePage.locator('[data-brief-preview]').textContent()) || ''
+    e2ePage.off('request', onCaseDeepReq)
+    if (
+      caseDeepApiHits !== 0 ||
+      prefilledBtnState !== 'true' ||
+      !prefilledPreview.includes('在线支付与订单后台样例')
+    ) {
+      failures.push(
+        `e2e: /cases -> /contact brief deep-link failed (apiHits=${caseDeepApiHits}, pressed=${prefilledBtnState})`,
+      )
+    } else {
+      console.log('  ✓ e2e     /cases detail drawer -> /contact prefilled brief (0 API reqs)')
     }
 
     await e2ePage.goto(`${origin}/`, { waitUntil: 'networkidle' })
@@ -421,6 +452,10 @@ async function runWithNodePlaywright(chromium, origin) {
     const kpiText = (await e2ePage.locator('[aria-label="订单转化概览"]').textContent()) || ''
     if (!kpiText.includes('支付转化率') || !kpiText.includes('已收定金 (CNY)')) {
       failures.push(`e2e: admin conversion KPI cards missing: ${kpiText}`)
+    }
+    const breakdownText = (await e2ePage.locator('[data-admin-type-breakdown]').textContent()) || ''
+    if (!breakdownText.includes('管理系统') || !breakdownText.includes('订单 1')) {
+      failures.push(`e2e: admin project-type breakdown card missing or stale: ${breakdownText}`)
     }
     const [csvResp] = await Promise.all([
       e2ePage.waitForResponse((r) => r.url().includes('/api/admin/orders/export') && r.request().method() === 'GET'),
@@ -634,6 +669,10 @@ with sync_playwright() as p:
                 page.click("[data-cases-empty-reset]")
                 if page.locator("[data-case-card]").count() != 3:
                     failures.append(f"{vp_name} /cases empty-state reset did not restore 3 cards")
+                page.click('[data-case-detail="ai-rag-demo"]')
+                page.locator('[data-case-dialog]', has_text="技术架构要点").wait_for(timeout=5000)
+                page.keyboard.press("Escape")
+                page.locator('[data-case-dialog]').wait_for(state="detached", timeout=5000)
 
             checks += 1
             errs = []
@@ -689,6 +728,23 @@ with sync_playwright() as p:
         failures.append(f"e2e: /services -> estimator deep-link failed (apiHits={len(deep_api_hits)}, rag={rag_pre})")
     else:
         print("  ✓ e2e     /services comparison -> estimator deep-link (0 API reqs)")
+
+    e2e_page.goto(f"{origin}/cases", wait_until="networkidle")
+    case_deep_hits = []
+    on_case_deep_req = lambda req: case_deep_hits.append(req.url) if ("/api/" in req.url and "/api/deposit/config" not in req.url) else None
+    e2e_page.on("request", on_case_deep_req)
+    e2e_page.click('[data-case-detail="payment-admin"]')
+    e2e_page.locator('[data-case-dialog]', has_text="标准交付清单").wait_for(timeout=5000)
+    e2e_page.click('[data-case-to-brief="payment-admin"]')
+    e2e_page.wait_for_url("**/contact?brief_type=*#brief-builder", timeout=5000)
+    e2e_page.locator('[data-brief-prefilled]').wait_for(timeout=5000)
+    pre_btn = e2e_page.locator('[data-brief-type="管理系统"]').get_attribute("aria-pressed")
+    pre_prev = e2e_page.locator('[data-brief-preview]').text_content() or ""
+    e2e_page.remove_listener("request", on_case_deep_req)
+    if case_deep_hits or pre_btn != "true" or "在线支付与订单后台样例" not in pre_prev:
+        failures.append(f"e2e: /cases -> /contact brief deep-link failed (apiHits={len(case_deep_hits)}, pressed={pre_btn})")
+    else:
+        print("  ✓ e2e     /cases detail drawer -> /contact prefilled brief (0 API reqs)")
 
     e2e_page.goto(f"{origin}/", wait_until="networkidle")
     e2e_page.keyboard.press("Tab")
@@ -747,6 +803,9 @@ with sync_playwright() as p:
     kpi_txt = e2e_page.locator('[aria-label="订单转化概览"]').text_content() or ""
     if "支付转化率" not in kpi_txt or "已收定金 (CNY)" not in kpi_txt:
         failures.append(f"e2e: admin conversion KPI cards missing: {kpi_txt}")
+    brk_txt = e2e_page.locator('[data-admin-type-breakdown]').text_content() or ""
+    if "管理系统" not in brk_txt or "订单 1" not in brk_txt:
+        failures.append(f"e2e: admin project-type breakdown card missing or stale: {brk_txt}")
     with e2e_page.expect_response(lambda r: "/api/admin/orders/export" in r.url and r.request.method == "GET") as resp_info:
         e2e_page.locator('button:has-text("导出 CSV")').click()
     csv_resp = resp_info.value
