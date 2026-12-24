@@ -1212,3 +1212,207 @@ export function computeCustomerFrequencyCohorts(orders = []) {
     cohorts,
   }
 }
+
+export const ORDER_DAYPART_DEFS = Object.freeze([
+  Object.freeze({ id: 'late_night', label: '深夜 00–06', shortLabel: '深夜', startHour: 0, endHour: 6 }),
+  Object.freeze({ id: 'morning', label: '上午 06–12', shortLabel: '上午', startHour: 6, endHour: 12 }),
+  Object.freeze({ id: 'afternoon', label: '下午 12–18', shortLabel: '下午', startHour: 12, endHour: 18 }),
+  Object.freeze({ id: 'evening', label: '晚间 18–24', shortLabel: '晚间', startHour: 18, endHour: 24 }),
+])
+
+export const ORDER_WEEKTYPE_DEFS = Object.freeze([
+  Object.freeze({ id: 'weekday', label: '工作日（周一至周五）', shortLabel: '工作日' }),
+  Object.freeze({ id: 'weekend', label: '周末（周六、周日）', shortLabel: '周末' }),
+])
+
+function resolveUtc8DaypartId(hourUtc8) {
+  if (hourUtc8 < 6) return 'late_night'
+  if (hourUtc8 < 12) return 'morning'
+  if (hourUtc8 < 18) return 'afternoon'
+  return 'evening'
+}
+
+/**
+ * 按北京时间（UTC+8）统计下单 4 时段（深夜/上午/下午/晚间）与工作日/周末转化节律及精确整数分净收。
+ * 严格互斥守恒（两组桶之和均严格等于有效时间订单数）、零分母安全、绝不包含任何 PII 明文。
+ */
+export function computeOrderDaypartCadence(orders = []) {
+  const list = Array.isArray(orders) ? orders.filter((o) => o && typeof o === 'object') : []
+
+  const daypartAcc = new Map(
+    ORDER_DAYPART_DEFS.map((def) => [
+      def.id,
+      {
+        id: def.id,
+        label: def.label,
+        shortLabel: def.shortLabel,
+        totalOrders: 0,
+        paidCount: 0,
+        refundedCount: 0,
+        grossPaidCents: 0,
+        refundedCents: 0,
+      },
+    ]),
+  )
+
+  const weekTypeAcc = new Map(
+    ORDER_WEEKTYPE_DEFS.map((def) => [
+      def.id,
+      {
+        id: def.id,
+        label: def.label,
+        shortLabel: def.shortLabel,
+        totalOrders: 0,
+        paidCount: 0,
+        refundedCount: 0,
+        grossPaidCents: 0,
+        refundedCents: 0,
+      },
+    ]),
+  )
+
+  let validTimestampOrders = 0
+  let skippedTimestampOrders = 0
+  let totalPaidCount = 0
+  let totalGrossPaidCents = 0
+  let totalRefundedCents = 0
+
+  for (const order of list) {
+    const createdMs =
+      typeof order.created_at === 'string' && order.created_at.trim()
+        ? Date.parse(order.created_at)
+        : Number.NaN
+    if (!Number.isFinite(createdMs)) {
+      skippedTimestampOrders += 1
+      continue
+    }
+
+    const shifted = new Date(createdMs + UTC_PLUS_8_OFFSET_MS)
+    const hourUtc8 = shifted.getUTCHours()
+    const dayUtc8 = shifted.getUTCDay()
+    const daypartBucket = daypartAcc.get(resolveUtc8DaypartId(hourUtc8))
+    const weekTypeBucket = weekTypeAcc.get(dayUtc8 === 0 || dayUtc8 === 6 ? 'weekend' : 'weekday')
+
+    validTimestampOrders += 1
+    daypartBucket.totalOrders += 1
+    weekTypeBucket.totalOrders += 1
+
+    if (PAID_GROSS_STATUSES.has(order.status)) {
+      const amountCents = toSafeAmountCents(order.amount)
+      const refCents = rawRefundedCentsOf(order, amountCents)
+      const isRefunded = refCents > 0 || order.status === 'REFUNDED' || order.status === 'PARTIALLY_REFUNDED'
+
+      totalPaidCount += 1
+      totalGrossPaidCents += amountCents
+      totalRefundedCents += refCents
+
+      daypartBucket.paidCount += 1
+      daypartBucket.grossPaidCents += amountCents
+      daypartBucket.refundedCents += refCents
+      if (isRefunded) daypartBucket.refundedCount += 1
+
+      weekTypeBucket.paidCount += 1
+      weekTypeBucket.grossPaidCents += amountCents
+      weekTypeBucket.refundedCents += refCents
+      if (isRefunded) weekTypeBucket.refundedCount += 1
+    }
+  }
+
+  const totalNetPaidCents = Math.max(0, totalGrossPaidCents - totalRefundedCents)
+  const overallConversionPct =
+    validTimestampOrders > 0 ? Number(((totalPaidCount / validTimestampOrders) * 100).toFixed(1)) : 0
+
+  const maxDaypartOrders = Math.max(1, ...Array.from(daypartAcc.values(), (b) => b.totalOrders))
+  const dayparts = ORDER_DAYPART_DEFS.map((def) => {
+    const b = daypartAcc.get(def.id)
+    const netPaidCents = Math.max(0, b.grossPaidCents - b.refundedCents)
+    return {
+      id: b.id,
+      label: b.label,
+      shortLabel: b.shortLabel,
+      totalOrders: b.totalOrders,
+      paidCount: b.paidCount,
+      refundedCount: b.refundedCount,
+      conversionPct: b.totalOrders > 0 ? Number(((b.paidCount / b.totalOrders) * 100).toFixed(1)) : 0,
+      orderSharePct:
+        validTimestampOrders > 0 ? Number(((b.totalOrders / validTimestampOrders) * 100).toFixed(1)) : 0,
+      grossPaidCents: b.grossPaidCents,
+      refundedCents: b.refundedCents,
+      netPaidCents,
+      grossPaidAmount: (b.grossPaidCents / 100).toFixed(2),
+      refundedAmount: (b.refundedCents / 100).toFixed(2),
+      netPaidAmount: (netPaidCents / 100).toFixed(2),
+      netSharePct:
+        totalNetPaidCents > 0 ? Number(((netPaidCents / totalNetPaidCents) * 100).toFixed(1)) : 0,
+      barPct: b.totalOrders > 0 ? Math.max(8, Math.round((b.totalOrders / maxDaypartOrders) * 100)) : 0,
+    }
+  })
+
+  const maxWeekTypeOrders = Math.max(1, ...Array.from(weekTypeAcc.values(), (b) => b.totalOrders))
+  const weekTypes = ORDER_WEEKTYPE_DEFS.map((def) => {
+    const b = weekTypeAcc.get(def.id)
+    const netPaidCents = Math.max(0, b.grossPaidCents - b.refundedCents)
+    return {
+      id: b.id,
+      label: b.label,
+      shortLabel: b.shortLabel,
+      totalOrders: b.totalOrders,
+      paidCount: b.paidCount,
+      refundedCount: b.refundedCount,
+      conversionPct: b.totalOrders > 0 ? Number(((b.paidCount / b.totalOrders) * 100).toFixed(1)) : 0,
+      orderSharePct:
+        validTimestampOrders > 0 ? Number(((b.totalOrders / validTimestampOrders) * 100).toFixed(1)) : 0,
+      grossPaidCents: b.grossPaidCents,
+      refundedCents: b.refundedCents,
+      netPaidCents,
+      grossPaidAmount: (b.grossPaidCents / 100).toFixed(2),
+      refundedAmount: (b.refundedCents / 100).toFixed(2),
+      netPaidAmount: (netPaidCents / 100).toFixed(2),
+      netSharePct:
+        totalNetPaidCents > 0 ? Number(((netPaidCents / totalNetPaidCents) * 100).toFixed(1)) : 0,
+      barPct: b.totalOrders > 0 ? Math.max(8, Math.round((b.totalOrders / maxWeekTypeOrders) * 100)) : 0,
+    }
+  })
+
+  let peakDaypart = null
+  if (validTimestampOrders > 0) {
+    let best = dayparts[0]
+    for (let i = 1; i < dayparts.length; i += 1) {
+      const candidate = dayparts[i]
+      if (
+        candidate.totalOrders > best.totalOrders ||
+        (candidate.totalOrders === best.totalOrders && candidate.netPaidCents > best.netPaidCents) ||
+        (candidate.totalOrders === best.totalOrders &&
+          candidate.netPaidCents === best.netPaidCents &&
+          candidate.paidCount > best.paidCount)
+      ) {
+        best = candidate
+      }
+    }
+    peakDaypart = {
+      id: best.id,
+      label: best.label,
+      totalOrders: best.totalOrders,
+      paidCount: best.paidCount,
+      conversionPct: best.conversionPct,
+      netPaidCents: best.netPaidCents,
+      netPaidAmount: best.netPaidAmount,
+    }
+  }
+
+  return {
+    validTimestampOrders,
+    skippedTimestampOrders,
+    totalPaidCount,
+    overallConversionPct,
+    totalGrossPaidCents,
+    totalRefundedCents,
+    totalNetPaidCents,
+    totalGrossPaidAmount: (totalGrossPaidCents / 100).toFixed(2),
+    totalRefundedAmount: (totalRefundedCents / 100).toFixed(2),
+    totalNetPaidAmount: (totalNetPaidCents / 100).toFixed(2),
+    peakDaypart,
+    dayparts,
+    weekTypes,
+  }
+}

@@ -66,6 +66,8 @@ import {
   CUSTOMER_COHORT_DEFS,
   MAX_CSV_EXPORT_ROWS,
   MAX_EXECUTIVE_DIGEST_BYTES,
+  ORDER_DAYPART_DEFS,
+  ORDER_WEEKTYPE_DEFS,
   PAYMENT_CHANNEL_DEFS,
   buildAdminExecutiveDigestMarkdown,
   buildFilteredOrdersCsv,
@@ -74,6 +76,7 @@ import {
   computeCustomerFrequencyCohorts,
   computeFilteredShareSummary,
   computeOrderAgingBucketsAndWeeklyTrend,
+  computeOrderDaypartCadence,
   computePaymentChannelSplit,
   computePeriodComparison,
   computeProjectTypeBreakdown,
@@ -84,8 +87,11 @@ import {
   sanitizeCsvCell,
 } from '../shared/order-analytics.js'
 import {
+  DEFAULT_DELIVERY_TIMELINE_TIER_ID,
+  DELIVERY_TIMELINE_TIERS,
   SERVICE_DELIVERABLE_CATEGORIES,
   SERVICE_DELIVERABLE_MATRIX,
+  buildDeliveryTimelinePreview,
   filterServiceDeliverables,
 } from '../shared/service-matrix.js'
 import {
@@ -1770,5 +1776,148 @@ describe('case-study & admin order filter helpers', () => {
       ['c3'],
     )
     assert.deepEqual(filterCasesByTechStack(sample, 'NoSuchTech'), [])
+  })
+
+  it('computes UTC+8 4-daypart & weekday/weekend order cadence with exact cent conservation and zero PII', () => {
+    assert.equal(ORDER_DAYPART_DEFS.length, 4)
+    assert.equal(ORDER_WEEKTYPE_DEFS.length, 2)
+
+    const empty = computeOrderDaypartCadence([])
+    assert.equal(empty.validTimestampOrders, 0)
+    assert.equal(empty.skippedTimestampOrders, 0)
+    assert.equal(empty.totalPaidCount, 0)
+    assert.equal(empty.overallConversionPct, 0)
+    assert.equal(empty.totalNetPaidCents, 0)
+    assert.equal(empty.peakDaypart, null)
+    assert.equal(empty.dayparts.length, 4)
+    assert.equal(empty.weekTypes.length, 2)
+    assert.deepEqual(computeOrderDaypartCadence(null), empty)
+
+    // 2026-12-25 is Friday (weekday), 2026-12-26 is Saturday (weekend), 2026-12-27 is Sunday (weekend)
+    const sample = [
+      // 2026-12-25 02:30+08:00 (UTC 2026-12-24T18:30Z) -> late_night + weekday, PAID 10.10
+      {
+        out_trade_no: 'SM_DP1',
+        status: 'PAID',
+        amount: '10.10',
+        created_at: '2026-12-24T18:30:00.000Z',
+        buyer: { name: '张三', contact: 'zhang@example.com' },
+      },
+      // 2026-12-25 09:15+08:00 -> morning + weekday, PARTIALLY_REFUNDED 20.20 - 5.20 = 15.00
+      {
+        out_trade_no: 'SM_DP2',
+        status: 'PARTIALLY_REFUNDED',
+        amount: '20.20',
+        refunded_amount: '5.20',
+        created_at: '2026-12-25T09:15:00+08:00',
+        buyer: { name: '李四', contact: '13900139000' },
+      },
+      // 2026-12-26 14:00+08:00 -> afternoon + weekend, PAID 30.00
+      {
+        out_trade_no: 'SM_DP3',
+        status: 'PAID',
+        amount: '30.00',
+        created_at: '2026-12-26T14:00:00+08:00',
+        buyer: { name: '王五', contact: 'wx_wang5' },
+      },
+      // 2026-12-26 20:45+08:00 -> evening + weekend, PENDING 50.00
+      {
+        out_trade_no: 'SM_DP4',
+        status: 'PENDING',
+        amount: '50.00',
+        created_at: '2026-12-26T20:45:00+08:00',
+        buyer: { name: '赵六', contact: 'zhao@example.com' },
+      },
+      // 2026-12-27 22:10+08:00 -> evening + weekend, PAID 15.00
+      {
+        out_trade_no: 'SM_DP5',
+        status: 'PAID',
+        amount: '15.00',
+        created_at: '2026-12-27T22:10:00+08:00',
+      },
+      // Invalid timestamp -> skipped safely
+      { out_trade_no: 'SM_BAD', status: 'PAID', amount: '99.00', created_at: 'not-a-date' },
+    ]
+
+    const rep = computeOrderDaypartCadence(sample)
+    assert.equal(rep.validTimestampOrders, 5)
+    assert.equal(rep.skippedTimestampOrders, 1)
+    assert.equal(rep.totalPaidCount, 4)
+    assert.equal(rep.overallConversionPct, 80)
+    assert.equal(rep.totalGrossPaidCents, 7530)
+    assert.equal(rep.totalRefundedCents, 520)
+    assert.equal(rep.totalNetPaidCents, 7010)
+    assert.equal(rep.totalNetPaidAmount, '70.10')
+
+    // Peak daypart: evening has 2 orders (1 paid, 50% conv, ¥15.00)
+    assert.equal(rep.peakDaypart?.id, 'evening')
+    assert.equal(rep.peakDaypart?.totalOrders, 2)
+    assert.equal(rep.peakDaypart?.paidCount, 1)
+    assert.equal(rep.peakDaypart?.conversionPct, 50)
+    assert.equal(rep.peakDaypart?.netPaidAmount, '15.00')
+
+    // Exact conservation across 4 dayparts AND 2 weekTypes
+    assert.equal(rep.dayparts.reduce((s, b) => s + b.totalOrders, 0), rep.validTimestampOrders)
+    assert.equal(rep.dayparts.reduce((s, b) => s + b.paidCount, 0), rep.totalPaidCount)
+    assert.equal(rep.dayparts.reduce((s, b) => s + b.netPaidCents, 0), rep.totalNetPaidCents)
+    assert.equal(rep.weekTypes.reduce((s, b) => s + b.totalOrders, 0), rep.validTimestampOrders)
+    assert.equal(rep.weekTypes.reduce((s, b) => s + b.paidCount, 0), rep.totalPaidCount)
+    assert.equal(rep.weekTypes.reduce((s, b) => s + b.netPaidCents, 0), rep.totalNetPaidCents)
+
+    const weekday = rep.weekTypes.find((w) => w.id === 'weekday')
+    const weekend = rep.weekTypes.find((w) => w.id === 'weekend')
+    assert.equal(weekday?.totalOrders, 2)
+    assert.equal(weekday?.paidCount, 2)
+    assert.equal(weekday?.netPaidCents, 2510)
+    assert.equal(weekend?.totalOrders, 3)
+    assert.equal(weekend?.paidCount, 2)
+    assert.equal(weekend?.netPaidCents, 4500)
+
+    // Strict zero-PII check
+    const rawJson = JSON.stringify(rep)
+    for (const pii of ['zhang@example.com', '13900139000', 'wx_wang5', 'zhao@example.com', '张三', '李四', 'SM_DP1']) {
+      assert.ok(!rawJson.includes(pii), `PII leaked into daypart cadence report: ${pii}`)
+    }
+  })
+
+  it('builds deterministic 4-stage delivery milestone timelines with contiguous day conservation and safe fallback', () => {
+    assert.equal(DELIVERY_TIMELINE_TIERS.length, 4)
+
+    for (const tier of DELIVERY_TIMELINE_TIERS) {
+      const preview = buildDeliveryTimelinePreview(tier.id)
+      assert.equal(preview.tierId, tier.id)
+      assert.equal(preview.isFallback, false)
+      assert.equal(preview.stages.length, 4)
+      assert.equal(preview.stages[0].startDay, 1)
+
+      let sumDays = 0
+      for (let i = 0; i < preview.stages.length; i += 1) {
+        const st = preview.stages[i]
+        assert.equal(st.index, i + 1)
+        assert.equal(st.durationDays, st.endDay - st.startDay + 1)
+        assert.ok(st.durationDays >= 1)
+        assert.ok(st.deliverable.length > 0 && st.acceptanceCriteria.length > 0)
+        if (i > 0) {
+          assert.equal(st.startDay, preview.stages[i - 1].endDay + 1)
+        }
+        sumDays += st.durationDays
+      }
+      assert.equal(sumDays, preview.totalDays)
+      assert.equal(preview.stages[3].endDay, preview.totalDays)
+    }
+
+    // Case-insensitive match and safe fallback for unknown/null/invalid inputs
+    const upper = buildDeliveryTimelinePreview('  AI-AGENT ')
+    assert.equal(upper.tierId, 'ai-agent')
+    assert.equal(upper.isFallback, false)
+    assert.equal(upper.totalDays, 18)
+
+    for (const bad of ['unknown-tier', '', null, undefined, '__proto__']) {
+      const fb = buildDeliveryTimelinePreview(bad)
+      assert.equal(fb.tierId, DEFAULT_DELIVERY_TIMELINE_TIER_ID)
+      assert.equal(fb.isFallback, true)
+      assert.equal(fb.stages.length, 4)
+      assert.equal(fb.stages.reduce((s, st) => s + st.durationDays, 0), fb.totalDays)
+    }
   })
 })

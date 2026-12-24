@@ -329,6 +329,21 @@ async function runWithNodePlaywright(chromium, origin) {
           if (slaCatCount !== 2 || slaSearchCount !== 1 || slaRestoredCount !== 8) {
             failures.push(`${vpName} /services SLA matrix filter failed (cat=${slaCatCount}, search=${slaSearchCount}, restored=${slaRestoredCount})`)
           }
+          // 分档位 4 阶段交付里程碑时间线切换（0 网络请求）
+          const initTimelineStages = await page.locator('[data-delivery-timeline-section] [data-timeline-stage]').count()
+          await page.click('[data-timeline-tier="admin-ops"]')
+          const adminOpsPressed = await page.locator('[data-timeline-tier="admin-ops"]').getAttribute('aria-pressed')
+          const adminOpsSummary = (await page.locator('[data-timeline-summary]').textContent()) || ''
+          await page.click('[data-timeline-tier="ai-agent"]')
+          const aiSummary = (await page.locator('[data-timeline-summary]').textContent()) || ''
+          if (
+            initTimelineStages !== 4 ||
+            adminOpsPressed !== 'true' ||
+            !adminOpsSummary.includes('22 工作日') ||
+            !aiSummary.includes('18 工作日')
+          ) {
+            failures.push(`${vpName} /services delivery timeline toggle failed (stages=${initTimelineStages}, pressed=${adminOpsPressed}, adminOps=${adminOpsSummary}, ai=${aiSummary})`)
+          }
         }
         if (spec.path === '/cases') {
           await page.click('[data-case-kind="AI 应用"]')
@@ -662,6 +677,12 @@ async function runWithNodePlaywright(chromium, origin) {
     if (cohortCardCount !== 2 || !cohortText.includes('复购率')) {
       failures.push(`e2e: admin customer cohorts card invalid (cards=${cohortCardCount}, text=${cohortText})`)
     }
+    const daypartCardCount = await e2ePage.locator('[data-admin-daypart-cadence] [data-daypart-card]').count()
+    const weekTypeCardCount = await e2ePage.locator('[data-admin-daypart-cadence] [data-weektype-card]').count()
+    const daypartText = (await e2ePage.locator('[data-admin-daypart-cadence]').textContent()) || ''
+    if (daypartCardCount !== 4 || weekTypeCardCount !== 2 || !daypartText.includes('高峰时段：') || !daypartText.includes('1 单')) {
+      failures.push(`e2e: admin daypart cadence card invalid (dayparts=${daypartCardCount}, weekTypes=${weekTypeCardCount}, text=${daypartText})`)
+    }
     const shareBannerText = (await e2ePage.locator('[data-admin-share-banner]').textContent()) || ''
     if (!shareBannerText.includes('100.0%') || !shareBannerText.includes('将导出 1 条')) {
       failures.push(`e2e: admin filtered-share banner invalid: ${shareBannerText}`)
@@ -952,6 +973,14 @@ with sync_playwright() as p:
                 sla_rest = page.locator('[data-sla-item]').count()
                 if sla_cat != 2 or sla_srch != 1 or sla_rest != 8:
                     failures.append(f"{vp_name} /services SLA matrix filter failed (cat={sla_cat}, search={sla_srch}, restored={sla_rest})")
+                tl_stages = page.locator('[data-delivery-timeline-section] [data-timeline-stage]').count()
+                page.click('[data-timeline-tier="admin-ops"]')
+                tl_pressed = page.locator('[data-timeline-tier="admin-ops"]').get_attribute("aria-pressed")
+                tl_admin_sum = page.locator('[data-timeline-summary]').text_content() or ""
+                page.click('[data-timeline-tier="ai-agent"]')
+                tl_ai_sum = page.locator('[data-timeline-summary]').text_content() or ""
+                if tl_stages != 4 or tl_pressed != "true" or "22 工作日" not in tl_admin_sum or "18 工作日" not in tl_ai_sum:
+                    failures.append(f"{vp_name} /services delivery timeline toggle failed (stages={tl_stages}, pressed={tl_pressed}, adminOps={tl_admin_sum}, ai={tl_ai_sum})")
             if route == "/cases":
                 page.click('[data-case-kind="AI 应用"]')
                 if page.locator("[data-case-card]").count() != 1:
@@ -1194,6 +1223,11 @@ with sync_playwright() as p:
     coh_txt = e2e_page.locator('[data-admin-customer-cohorts]').text_content() or ""
     if coh_cnt != 2 or "复购率" not in coh_txt:
         failures.append(f"e2e: admin customer cohorts card invalid (cards={coh_cnt}, text={coh_txt})")
+    dp_cnt = e2e_page.locator('[data-admin-daypart-cadence] [data-daypart-card]').count()
+    wt_cnt = e2e_page.locator('[data-admin-daypart-cadence] [data-weektype-card]').count()
+    dp_txt = e2e_page.locator('[data-admin-daypart-cadence]').text_content() or ""
+    if dp_cnt != 4 or wt_cnt != 2 or "高峰时段：" not in dp_txt or "1 单" not in dp_txt:
+        failures.append(f"e2e: admin daypart cadence card invalid (dayparts={dp_cnt}, weekTypes={wt_cnt}, text={dp_txt})")
     share_txt = e2e_page.locator('[data-admin-share-banner]').text_content() or ""
     if "100.0%" not in share_txt or "将导出 1 条" not in share_txt:
         failures.append(f"e2e: admin filtered-share banner invalid: {share_txt}")

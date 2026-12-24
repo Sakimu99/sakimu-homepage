@@ -336,3 +336,69 @@ export declare const CUSTOMER_COHORT_DEFS: readonly {
 export declare function computeCustomerFrequencyCohorts(
   orders?: readonly unknown[],
 ): CustomerFrequencyCohortReport
+
+export type OrderDaypartId = 'late_night' | 'morning' | 'afternoon' | 'evening'
+export type OrderWeekTypeId = 'weekday' | 'weekend'
+
+export interface OrderCadenceBucket<TId extends string = string> {
+  id: TId
+  label: string
+  shortLabel: string
+  totalOrders: number
+  paidCount: number
+  refundedCount: number
+  conversionPct: number
+  orderSharePct: number
+  grossPaidCents: number
+  refundedCents: number
+  netPaidCents: number
+  grossPaidAmount: string
+  refundedAmount: string
+  netPaidAmount: string
+  netSharePct: number
+  barPct: number
+}
+
+export interface OrderPeakDaypartSummary {
+  id: OrderDaypartId
+  label: string
+  totalOrders: number
+  paidCount: number
+  conversionPct: number
+  netPaidCents: number
+  netPaidAmount: string
+}
+
+export interface OrderDaypartCadenceReport {
+  validTimestampOrders: number
+  skippedTimestampOrders: number
+  totalPaidCount: number
+  overallConversionPct: number
+  totalGrossPaidCents: number
+  totalRefundedCents: number
+  totalNetPaidCents: number
+  totalGrossPaidAmount: string
+  totalRefundedAmount: string
+  totalNetPaidAmount: string
+  peakDaypart: OrderPeakDaypartSummary | null
+  dayparts: OrderCadenceBucket<OrderDaypartId>[]
+  weekTypes: OrderCadenceBucket<OrderWeekTypeId>[]
+}
+
+export declare const ORDER_DAYPART_DEFS: readonly {
+  readonly id: OrderDaypartId
+  readonly label: string
+  readonly shortLabel: string
+  readonly startHour: number
+  readonly endHour: number
+}[]
+
+export declare const ORDER_WEEKTYPE_DEFS: readonly {
+  readonly id: OrderWeekTypeId
+  readonly label: string
+  readonly shortLabel: string
+}[]
+
+export declare function computeOrderDaypartCadence(
+  orders?: readonly unknown[],
+): OrderDaypartCadenceReport

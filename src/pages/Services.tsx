@@ -7,6 +7,9 @@ import { ADDONS, PRICING_NOTES, SERVICE_COMPARISON_PACKAGES, SERVICES } from '@/
 import { COMPANY } from '@/data/legal'
 import { buildEstimatorDeepLink, formatServiceComparisonMarkdown } from '../../shared/estimator.js'
 import {
+  buildDeliveryTimelinePreview,
+  DEFAULT_DELIVERY_TIMELINE_TIER_ID,
+  DELIVERY_TIMELINE_TIERS,
   filterServiceDeliverables,
   MAX_MATRIX_QUERY_CHARS,
   SERVICE_DELIVERABLE_CATEGORIES,
@@ -42,12 +45,18 @@ async function copyTextSafe(text: string): Promise<boolean> {
 
 export default function Services() {
   const [highlightedPkgId, setHighlightedPkgId] = useState<string>(SERVICE_COMPARISON_PACKAGES[2].id)
+  const [timelineTierId, setTimelineTierId] = useState<string>(DEFAULT_DELIVERY_TIMELINE_TIER_ID)
   const [matrixCopyStatus, setMatrixCopyStatus] = useState('')
   const [matrixCopied, setMatrixCopied] = useState(false)
   const [slaCategory, setSlaCategory] = useState('全部')
   const [slaQuery, setSlaQuery] = useState('')
   const copyTimerRef = useRef<number | undefined>(undefined)
   const mountedRef = useRef(true)
+
+  const deliveryTimeline = useMemo(
+    () => buildDeliveryTimelinePreview(timelineTierId),
+    [timelineTierId],
+  )
 
   const filteredDeliverables = useMemo(
     () => filterServiceDeliverables(SERVICE_DELIVERABLE_MATRIX, { category: slaCategory, query: slaQuery }),
@@ -334,6 +343,107 @@ export default function Services() {
               </tbody>
             </table>
           </div>
+        </div>
+      </section>
+
+      {/* 分档位 4 阶段交付里程碑时间线预览 */}
+      <section
+        id="delivery-timeline"
+        aria-labelledby="delivery-timeline-heading"
+        data-delivery-timeline-section
+        className="py-12"
+      >
+        <div className="mx-auto max-w-6xl px-4">
+          <div className="reveal flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+            <div>
+              <span className="inline-flex items-center gap-1.5 text-xs font-bold tracking-[0.3em] text-[#f27dab]">
+                <Clock3 className="h-3.5 w-3.5" aria-hidden="true" />
+                MILESTONE TIMELINE
+              </span>
+              <h2 id="delivery-timeline-heading" className="mt-3 text-2xl font-black text-[#2e3060] sm:text-3xl">
+                分档位 4 阶段交付里程碑预览
+              </h2>
+              <p className="mt-2 text-sm text-[#6b6e9e]">
+                切换服务档位查看每一阶段的起止工作日、核心交付物与验收标准，进度节点透明可核对。
+              </p>
+            </div>
+
+            <div className="no-print flex flex-wrap items-center gap-2" role="group" aria-label="切换交付里程碑参考档位">
+              {DELIVERY_TIMELINE_TIERS.map((tier) => {
+                const active = deliveryTimeline.tierId === tier.id
+                return (
+                  <button
+                    key={tier.id}
+                    type="button"
+                    data-timeline-tier={tier.id}
+                    aria-pressed={active}
+                    onClick={() => setTimelineTierId(tier.id)}
+                    className={`rounded-full border px-3.5 py-1.5 text-xs font-bold transition-colors ${
+                      active
+                        ? 'border-[#e2548f] bg-gradient-to-r from-[#f27dab] to-[#8b5fbf] text-white'
+                        : 'border-pink-100 bg-white text-[#6b6e9e] hover:border-[#f27dab]'
+                    }`}
+                  >
+                    {tier.name}
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+
+          <div
+            role="status"
+            aria-live="polite"
+            data-timeline-summary
+            className="mt-5 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-pink-100 bg-white px-4 py-3 text-xs"
+          >
+            <span className="font-bold text-[#2e3060]">
+              当前预览：{deliveryTimeline.tierName}
+            </span>
+            <span className="font-mono font-semibold tabular-nums text-[#8b5fbf]">
+              {deliveryTimeline.cycleLabel} · 共 {deliveryTimeline.totalDays} 工作日 · 4 阶段连续验收
+            </span>
+          </div>
+
+          <ol className="mt-4 grid gap-4 md:grid-cols-2 lg:grid-cols-4">
+            {deliveryTimeline.stages.map((stage) => (
+              <li
+                key={stage.id}
+                data-timeline-stage={stage.id}
+                className="flex min-w-0 flex-col rounded-3xl border border-pink-100 bg-white p-5 shadow-sm"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="rounded-full bg-pink-50 px-2.5 py-0.5 font-mono text-[11px] font-bold tabular-nums text-[#e2548f]">
+                    阶段 0{stage.index}
+                  </span>
+                  <span className="rounded-full bg-purple-50 px-2.5 py-0.5 font-mono text-[11px] font-semibold tabular-nums text-[#6f48a3]">
+                    {stage.dayRangeLabel} · {stage.durationDays}d
+                  </span>
+                </div>
+                <h3 className="mt-3 text-sm font-black text-[#2e3060]">{stage.name}</h3>
+                <p className="mt-2 text-xs leading-relaxed text-[#4b4e9b]">
+                  <strong className="font-bold text-[#2e3060]">核心交付物：</strong>
+                  {stage.deliverable}
+                </p>
+                <p className="mt-1.5 text-xs leading-relaxed text-[#6b6e9e]">
+                  <strong className="font-bold text-[#2e3060]">验收标准：</strong>
+                  {stage.acceptanceCriteria}
+                </p>
+                <div className="mt-auto pt-3">
+                  <div className="flex items-center justify-between font-mono text-[11px] tabular-nums text-[#8b8fd0]">
+                    <span>阶段工期占比</span>
+                    <span>{stage.sharePct}%</span>
+                  </div>
+                  <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-pink-100" aria-hidden="true">
+                    <div
+                      className="h-full rounded-full bg-gradient-to-r from-[#f27dab] to-[#8b5fbf]"
+                      style={{ width: `${Math.min(100, Math.max(8, stage.sharePct))}%` }}
+                    />
+                  </div>
+                </div>
+              </li>
+            ))}
+          </ol>
         </div>
       </section>
 

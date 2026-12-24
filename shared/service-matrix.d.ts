@@ -29,3 +29,40 @@ export declare function filterServiceDeliverables<T extends ServiceDeliverableRo
   rows?: readonly T[],
   options?: FilterServiceDeliverablesOptions,
 ): FilterServiceDeliverablesResult<T>
+
+export type DeliveryTimelineTierId = 'web-fullstack' | 'miniapp' | 'ai-agent' | 'admin-ops'
+export type DeliveryMilestoneStageId = 'discovery' | 'build' | 'qa' | 'launch'
+
+export interface DeliveryTimelineTierSummary {
+  readonly id: DeliveryTimelineTierId
+  readonly name: string
+  readonly cycleLabel: string
+  readonly totalDays: number
+}
+
+export interface DeliveryMilestoneStage {
+  index: number
+  id: DeliveryMilestoneStageId
+  name: string
+  startDay: number
+  endDay: number
+  durationDays: number
+  dayRangeLabel: string
+  sharePct: number
+  deliverable: string
+  acceptanceCriteria: string
+}
+
+export interface DeliveryTimelinePreview {
+  tierId: DeliveryTimelineTierId
+  tierName: string
+  cycleLabel: string
+  totalDays: number
+  isFallback: boolean
+  stages: DeliveryMilestoneStage[]
+}
+
+export declare const DEFAULT_DELIVERY_TIMELINE_TIER_ID: DeliveryTimelineTierId
+export declare const DELIVERY_TIMELINE_TIERS: readonly DeliveryTimelineTierSummary[]
+
+export declare function buildDeliveryTimelinePreview(tierId?: string | null): DeliveryTimelinePreview
