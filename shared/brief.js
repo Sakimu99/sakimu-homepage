@@ -1,0 +1,107 @@
+/**
+ * 联系页「项目需求简报生成器」纯逻辑（零外部依赖，供 React UI 与 Node 单测共用）。
+ */
+import { buildEstimatorDeepLink } from './estimator.js'
+
+export const MAX_BRIEF_GOAL_CHARS = 300
+export const MAX_BRIEF_REF_CHARS = 160
+
+export const BRIEF_PROJECT_TYPES = Object.freeze([
+  Object.freeze({ value: '网站 / 官网', estimatorTypeId: 'web-fullstack' }),
+  Object.freeze({ value: '小程序', estimatorTypeId: 'miniapp' }),
+  Object.freeze({ value: '移动 App', estimatorTypeId: 'mobile-app' }),
+  Object.freeze({ value: 'AI 应用', estimatorTypeId: 'ai-agent' }),
+  Object.freeze({ value: '管理系统', estimatorTypeId: 'admin-ops' }),
+  Object.freeze({ value: '其他', estimatorTypeId: 'web-fullstack' }),
+])
+
+export const BRIEF_SCALES = Object.freeze([
+  '轻量验证 (MVP)',
+  '标准业务版',
+  '企业定制 / 多端集成',
+])
+
+export const BRIEF_TIMELINES = Object.freeze([
+  '越快越好 (2 周内)',
+  '常规排期 (3~6 周)',
+  '弹性推进 (2 个月内)',
+])
+
+export const BRIEF_BUDGETS = Object.freeze([
+  '¥5,000 ~ ¥1万',
+  '¥1万 ~ ¥3万',
+  '¥3万以上 / 按模块评估',
+])
+
+const TYPE_LOOKUP = new Map(BRIEF_PROJECT_TYPES.map((item) => [item.value, item]))
+const SCALE_SET = new Set(BRIEF_SCALES)
+const TIMELINE_SET = new Set(BRIEF_TIMELINES)
+const BUDGET_SET = new Set(BRIEF_BUDGETS)
+
+function stripControlChars(raw) {
+  const str = String(raw ?? '')
+  let out = ''
+  for (let i = 0; i < str.length; i += 1) {
+    const code = str.charCodeAt(i)
+    if (code === 10 || code === 13) {
+      out += ' '
+    } else if ((code >= 0 && code <= 31) || code === 127) {
+      out += ''
+    } else {
+      out += str[i]
+    }
+  }
+  return out
+}
+
+export function sanitizeBriefText(raw, maxChars = MAX_BRIEF_GOAL_CHARS) {
+  const limit = Number.isSafeInteger(maxChars) && maxChars > 0 ? maxChars : MAX_BRIEF_GOAL_CHARS
+  return stripControlChars(raw)
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, limit)
+}
+
+export function buildProjectBrief({
+  projectType = 'AI 应用',
+  scale = BRIEF_SCALES[1],
+  timeline = BRIEF_TIMELINES[1],
+  budget = BRIEF_BUDGETS[1],
+  goal = '',
+  reference = '',
+} = {}) {
+  const typeEntry = TYPE_LOOKUP.get(projectType) ?? BRIEF_PROJECT_TYPES[3]
+  const safeScale = SCALE_SET.has(scale) ? scale : BRIEF_SCALES[1]
+  const safeTimeline = TIMELINE_SET.has(timeline) ? timeline : BRIEF_TIMELINES[1]
+  const safeBudget = BUDGET_SET.has(budget) ? budget : BRIEF_BUDGETS[1]
+  const safeGoal = sanitizeBriefText(goal, MAX_BRIEF_GOAL_CHARS)
+  const safeRef = sanitizeBriefText(reference, MAX_BRIEF_REF_CHARS)
+
+  const lines = [
+    '【项目需求简报 · 咲梦信息科技工作室】',
+    `- 项目类型：${typeEntry.value}`,
+    `- 目标规模：${safeScale}`,
+    `- 期望周期：${safeTimeline}`,
+    `- 参考预算：${safeBudget}`,
+    `- 核心诉求：${safeGoal || '（待补充：一句话描述希望解决的业务问题）'}`,
+  ]
+  if (safeRef) {
+    lines.push(`- 参考案例：${safeRef}`)
+  }
+
+  return {
+    projectType: typeEntry.value,
+    estimatorTypeId: typeEntry.estimatorTypeId,
+    scale: safeScale,
+    timeline: safeTimeline,
+    budget: safeBudget,
+    goal: safeGoal,
+    reference: safeRef,
+    briefText: lines.join('\n'),
+    mailtoSubject: `项目需求简报 · ${typeEntry.value}`,
+    estimatorHref: buildEstimatorDeepLink({
+      projectTypeId: typeEntry.estimatorTypeId,
+      target: 'estimator',
+    }),
+  }
+}

@@ -25,7 +25,16 @@ export interface AdminOrderLike {
 }
 
 export type AdminOrderSortKey = 'newest' | 'oldest' | 'amount_desc' | 'amount_asc' | 'status'
+export type AdminDateWindow = 'all' | '7d' | '30d'
 export declare const ADMIN_ORDER_SORT_KEYS: readonly AdminOrderSortKey[]
+export declare const ADMIN_DATE_WINDOWS: readonly AdminDateWindow[]
+
+export interface FilteredOrdersSummary {
+  matchedCount: number
+  paidCount: number
+  paidSubtotalCents: number
+  paidSubtotal: string
+}
 
 export declare function extractCaseKinds(cases: readonly CaseLike[]): string[]
 export declare function filterCases<T extends CaseLike>(
@@ -40,3 +49,9 @@ export declare function sortAdminOrders<T extends AdminOrderLike>(
   orders: readonly T[],
   sortKey?: AdminOrderSortKey | string,
 ): T[]
+export declare function filterOrdersByDateWindow<T extends AdminOrderLike>(
+  orders: readonly T[],
+  windowKey?: AdminDateWindow | string,
+  nowMs?: number,
+): T[]
+export declare function summarizeFilteredOrders(orders: readonly AdminOrderLike[]): FilteredOrdersSummary

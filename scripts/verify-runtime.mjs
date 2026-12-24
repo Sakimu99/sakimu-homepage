@@ -241,6 +241,22 @@ async function runWithNodePlaywright(chromium, origin) {
           const copyBtnCount = await page.locator('button[type="button"][aria-live="polite"]').count()
           if (copyBtnCount < 1) failures.push('/contact copy button missing aria-live="polite"')
         }
+        if (spec.path === '/contact') {
+          await page.click('[data-brief-type="管理系统"]')
+          await page.fill('#brief-goal', '内部审批与监控告警中台')
+          const previewText = (await page.locator('[data-brief-preview]').textContent()) || ''
+          const estHref = (await page.locator('[data-brief-to-estimator]').getAttribute('href')) || ''
+          await page.click('[data-brief-copy]')
+          const briefStatus = (await page.locator('[data-brief-status]').textContent()) || ''
+          if (
+            !previewText.includes('项目类型：管理系统') ||
+            !previewText.includes('内部审批与监控告警中台') ||
+            !estHref.includes('est_type=admin-ops') ||
+            !briefStatus.includes('已复制')
+          ) {
+            failures.push(`${vpName} /contact brief builder failed (href=${estHref}, status=${briefStatus})`)
+          }
+        }
         if (spec.path === '/services') {
           if ((await page.locator('[data-compare-row]').count()) !== 4) {
             failures.push(`${vpName} /services comparison matrix did not render 4 rows`)
@@ -415,7 +431,13 @@ async function runWithNodePlaywright(chromium, origin) {
       failures.push(`e2e: admin CSV export response invalid: status=${csvResp.status()} headers=${JSON.stringify(csvRespHdrs)}`)
     }
     await e2ePage.locator('[role="status"]', { hasText: '已导出订单 CSV' }).waitFor({ timeout: 5000 })
-    // 后台排序 + 检索 + 详情抽屉 (复制单号 + Escape 关闭) + 快捷状态胶囊过滤
+    // 后台时间窗口 + 筛选小计 + 排序 + 检索 + 详情抽屉 (复制单号 + Escape 关闭) + 快捷状态胶囊过滤
+    await e2ePage.click('[data-admin-window="7d"]')
+    const winSummary = (await e2ePage.locator('[data-admin-filtered-summary]').textContent()) || ''
+    if (!winSummary.includes('小计 ¥') || !winSummary.includes('筛选结果：1 条')) {
+      failures.push(`e2e: admin 7d window summary invalid: ${winSummary}`)
+    }
+    await e2ePage.click('[data-admin-window="all"]')
     await e2ePage.selectOption('[data-admin-sort]', 'amount_desc')
     await e2ePage.selectOption('[data-admin-sort]', 'status')
     await e2ePage.selectOption('[data-admin-sort]', 'newest')
@@ -583,6 +605,15 @@ with sync_playwright() as p:
             if vp_name == "desktop" and route == "/contact":
                 if page.locator('button[type="button"][aria-live="polite"]').count() < 1:
                     failures.append('/contact copy button missing aria-live="polite"')
+            if route == "/contact":
+                page.click('[data-brief-type="管理系统"]')
+                page.fill("#brief-goal", "内部审批与监控告警中台")
+                prev_txt = page.locator("[data-brief-preview]").text_content() or ""
+                est_href = page.locator("[data-brief-to-estimator]").get_attribute("href") or ""
+                page.click("[data-brief-copy]")
+                brief_st = page.locator("[data-brief-status]").text_content() or ""
+                if "项目类型：管理系统" not in prev_txt or "内部审批与监控告警中台" not in prev_txt or "est_type=admin-ops" not in est_href or "已复制" not in brief_st:
+                    failures.append(f"{vp_name} /contact brief builder failed (href={est_href}, status={brief_st})")
             if route == "/services":
                 if page.locator("[data-compare-row]").count() != 4:
                     failures.append(f"{vp_name} /services comparison matrix did not render 4 rows")
@@ -723,6 +754,11 @@ with sync_playwright() as p:
     if csv_resp.status != 200 or "text/csv" not in csv_hdrs.get("content-type", "") or csv_hdrs.get("cache-control") != "no-store":
         failures.append(f"e2e: admin CSV export response invalid: status={csv_resp.status} headers={csv_hdrs}")
     e2e_page.locator('[role="status"]', has_text="已导出订单 CSV").wait_for(timeout=5000)
+    e2e_page.click('[data-admin-window="7d"]')
+    win_summary = e2e_page.locator('[data-admin-filtered-summary]').text_content() or ""
+    if "小计 ¥" not in win_summary or "筛选结果：1 条" not in win_summary:
+        failures.append(f"e2e: admin 7d window summary invalid: {win_summary}")
+    e2e_page.click('[data-admin-window="all"]')
     e2e_page.select_option('[data-admin-sort]', "amount_desc")
     e2e_page.select_option('[data-admin-sort]', "status")
     e2e_page.select_option('[data-admin-sort]', "newest")

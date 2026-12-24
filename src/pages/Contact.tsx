@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router'
 import {
   ArrowRight,
+  Calculator,
   CalendarClock,
   Check,
   Copy,
@@ -9,6 +10,7 @@ import {
   Flower2,
   Mail,
   MessagesSquare,
+  RotateCcw,
   Send,
   Sparkles,
   Wallet,
@@ -18,6 +20,40 @@ import PageShell from '@/components/PageShell'
 import { usePageMeta } from '@/hooks/usePageMeta'
 import { fetchDepositConfig } from '@/lib/pay'
 import { FAQS, STEPS } from '@/data/home'
+import {
+  BRIEF_BUDGETS,
+  BRIEF_PROJECT_TYPES,
+  BRIEF_SCALES,
+  BRIEF_TIMELINES,
+  MAX_BRIEF_GOAL_CHARS,
+  MAX_BRIEF_REF_CHARS,
+  buildProjectBrief,
+} from '../../shared/brief.js'
+
+async function copyTextFallback(text: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      await navigator.clipboard.writeText(text)
+      return true
+    }
+  } catch {
+    /* 降级到 textarea 复制 */
+  }
+  try {
+    const el = document.createElement('textarea')
+    el.value = text
+    el.setAttribute('readonly', '')
+    el.style.position = 'fixed'
+    el.style.opacity = '0'
+    document.body.appendChild(el)
+    el.select()
+    const ok = document.execCommand('copy')
+    el.remove()
+    return ok
+  } catch {
+    return false
+  }
+}
 
 const EMAIL = 'Sakimu99@qq.com'
 
@@ -38,7 +74,29 @@ export default function Contact() {
   const [amount, setAmount] = useState('5.00')
   const [copied, setCopied] = useState(false)
   const copyTimerRef = useRef<number | undefined>(undefined)
+  const briefCopyTimerRef = useRef<number | undefined>(undefined)
   const mountedRef = useRef(true)
+
+  const [briefType, setBriefType] = useState<string>(BRIEF_PROJECT_TYPES[3].value)
+  const [briefScale, setBriefScale] = useState<string>(BRIEF_SCALES[1])
+  const [briefTimeline, setBriefTimeline] = useState<string>(BRIEF_TIMELINES[1])
+  const [briefBudget, setBriefBudget] = useState<string>(BRIEF_BUDGETS[1])
+  const [briefGoal, setBriefGoal] = useState('')
+  const [briefRef, setBriefRef] = useState('')
+  const [briefStatus, setBriefStatus] = useState('')
+
+  const brief = useMemo(
+    () =>
+      buildProjectBrief({
+        projectType: briefType,
+        scale: briefScale,
+        timeline: briefTimeline,
+        budget: briefBudget,
+        goal: briefGoal,
+        reference: briefRef,
+      }),
+    [briefType, briefScale, briefTimeline, briefBudget, briefGoal, briefRef],
+  )
 
   useEffect(() => {
     mountedRef.current = true
@@ -54,8 +112,29 @@ export default function Contact() {
       mountedRef.current = false
       controller.abort()
       if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current)
+      if (briefCopyTimerRef.current) window.clearTimeout(briefCopyTimerRef.current)
     }
   }, [])
+
+  async function handleCopyBrief() {
+    const ok = await copyTextFallback(brief.briefText)
+    if (!mountedRef.current) return
+    setBriefStatus(ok ? '需求简报已复制到剪贴板，可直接粘贴到邮件或微信发送' : '无法自动复制，请手动选中右侧简报文本复制')
+    if (briefCopyTimerRef.current) window.clearTimeout(briefCopyTimerRef.current)
+    briefCopyTimerRef.current = window.setTimeout(() => {
+      if (mountedRef.current) setBriefStatus('')
+    }, 2400)
+  }
+
+  function handleResetBrief() {
+    setBriefType(BRIEF_PROJECT_TYPES[3].value)
+    setBriefScale(BRIEF_SCALES[1])
+    setBriefTimeline(BRIEF_TIMELINES[1])
+    setBriefBudget(BRIEF_BUDGETS[1])
+    setBriefGoal('')
+    setBriefRef('')
+    setBriefStatus('')
+  }
 
   async function copyEmail() {
     try {
@@ -214,6 +293,221 @@ export default function Contact() {
                   </li>
                 ))}
               </ul>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* 交互式项目需求简报生成器 */}
+      <section id="brief-builder" aria-labelledby="brief-heading" className="pb-14">
+        <div className="mx-auto max-w-6xl px-4">
+          <div className="reveal rounded-[2rem] border border-pink-100 bg-white p-6 shadow-sm sm:p-8">
+            <div className="flex flex-wrap items-end justify-between gap-3">
+              <div>
+                <span className="inline-flex items-center gap-1.5 text-xs font-bold tracking-[0.3em] text-[#f27dab]">
+                  <FileText className="h-3.5 w-3.5" aria-hidden="true" />
+                  BRIEF BUILDER
+                </span>
+                <h2 id="brief-heading" className="mt-2 text-2xl font-black text-[#2e3060] sm:text-3xl">
+                  1 分钟生成结构化项目需求简报
+                </h2>
+                <p className="mt-2 text-xs leading-relaxed text-[#6b6e9e] sm:text-sm">
+                  勾选几项核心信息即可本地拼出清晰的需求简报，一键复制发邮件或直接跳转到估算器测算排期与预算（零额外网络请求）。
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleResetBrief}
+                className="inline-flex items-center gap-1 rounded-full border border-pink-100 px-3.5 py-1.5 text-xs font-semibold text-[#8b8fd0] transition-colors hover:border-[#f27dab] hover:text-[#e2548f]"
+              >
+                <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                重置选项
+              </button>
+            </div>
+
+            <div className="mt-6 grid gap-6 lg:grid-cols-[1.15fr_0.85fr]">
+              <div className="space-y-4">
+                <div>
+                  <div className="text-xs font-bold text-[#2e3060]">1. 项目类型</div>
+                  <div className="mt-2 flex flex-wrap gap-2" role="group" aria-label="选择需求项目类型">
+                    {BRIEF_PROJECT_TYPES.map((item) => {
+                      const active = briefType === item.value
+                      return (
+                        <button
+                          key={item.value}
+                          type="button"
+                          data-brief-type={item.value}
+                          aria-pressed={active}
+                          onClick={() => setBriefType(item.value)}
+                          className={`rounded-full border px-3 py-1.5 text-xs font-semibold transition-colors ${
+                            active
+                              ? 'border-[#e2548f] bg-[#fff0f6] text-[#e2548f]'
+                              : 'border-pink-100 bg-[#fffafc] text-[#6b6e9e] hover:border-[#f27dab]'
+                          }`}
+                        >
+                          {item.value}
+                        </button>
+                      )
+                    })}
+                  </div>
+                </div>
+
+                <div>
+                  <div className="text-xs font-bold text-[#2e3060]">2. 目标规模</div>
+                  <div className="mt-2 flex flex-wrap gap-2" role="group" aria-label="选择项目规模">
+                    {BRIEF_SCALES.map((item) => {
+                      const active = briefScale === item
+                      return (
+                        <button
+                          key={item}
+                          type="button"
+                          data-brief-scale={item}
+                          aria-pressed={active}
+                          onClick={() => setBriefScale(item)}
+                          className={`rounded-full border px-3 py-1.5 text-xs font-semibold transition-colors ${
+                            active
+                              ? 'border-[#8b5fbf] bg-purple-50 text-[#8b5fbf]'
+                              : 'border-pink-100 bg-[#fffafc] text-[#6b6e9e] hover:border-[#d8c4f2]'
+                          }`}
+                        >
+                          {item}
+                        </button>
+                      )
+                    })}
+                  </div>
+                </div>
+
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <div>
+                    <div className="text-xs font-bold text-[#2e3060]">3. 期望周期</div>
+                    <div className="mt-2 flex flex-wrap gap-1.5" role="group" aria-label="选择期望周期">
+                      {BRIEF_TIMELINES.map((item) => {
+                        const active = briefTimeline === item
+                        return (
+                          <button
+                            key={item}
+                            type="button"
+                            data-brief-timeline={item}
+                            aria-pressed={active}
+                            onClick={() => setBriefTimeline(item)}
+                            className={`rounded-full border px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                              active
+                                ? 'border-[#e2548f] bg-[#fff0f6] text-[#e2548f]'
+                                : 'border-pink-100 bg-[#fffafc] text-[#6b6e9e] hover:border-[#f27dab]'
+                            }`}
+                          >
+                            {item}
+                          </button>
+                        )
+                      })}
+                    </div>
+                  </div>
+
+                  <div>
+                    <div className="text-xs font-bold text-[#2e3060]">4. 参考预算</div>
+                    <div className="mt-2 flex flex-wrap gap-1.5" role="group" aria-label="选择参考预算">
+                      {BRIEF_BUDGETS.map((item) => {
+                        const active = briefBudget === item
+                        return (
+                          <button
+                            key={item}
+                            type="button"
+                            data-brief-budget={item}
+                            aria-pressed={active}
+                            onClick={() => setBriefBudget(item)}
+                            className={`rounded-full border px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                              active
+                                ? 'border-[#8b5fbf] bg-purple-50 text-[#8b5fbf]'
+                                : 'border-pink-100 bg-[#fffafc] text-[#6b6e9e] hover:border-[#d8c4f2]'
+                            }`}
+                          >
+                            {item}
+                          </button>
+                        )
+                      })}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div>
+                    <label htmlFor="brief-goal" className="block text-xs font-bold text-[#2e3060]">
+                      5. 核心诉求（选填）
+                    </label>
+                    <textarea
+                      id="brief-goal"
+                      rows={3}
+                      maxLength={MAX_BRIEF_GOAL_CHARS}
+                      value={briefGoal}
+                      onChange={(event) => setBriefGoal(event.target.value)}
+                      placeholder="例如：希望做一个面向内部团队的知识库问答机器人，支持 PDF 上传与权限隔离"
+                      className="mt-1.5 w-full rounded-2xl border border-pink-100 bg-[#fffafc] px-3.5 py-2.5 text-xs text-[#2e3060] outline-none placeholder:text-[#b8bad8] focus:border-[#f27dab]"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="brief-ref" className="block text-xs font-bold text-[#2e3060]">
+                      6. 参考产品或链接（选填）
+                    </label>
+                    <input
+                      id="brief-ref"
+                      type="text"
+                      maxLength={MAX_BRIEF_REF_CHARS}
+                      value={briefRef}
+                      onChange={(event) => setBriefRef(event.target.value)}
+                      placeholder="例如：类似 Notion AI 或某官网风格"
+                      className="mt-1.5 w-full rounded-2xl border border-pink-100 bg-[#fffafc] px-3.5 py-2.5 text-xs text-[#2e3060] outline-none placeholder:text-[#b8bad8] focus:border-[#f27dab]"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex flex-col rounded-3xl border border-dashed border-pink-200 bg-[#fffafc] p-5">
+                <div className="text-xs font-bold text-[#8b5fbf]">实时生成的项目需求简报</div>
+                <pre
+                  data-brief-preview
+                  className="mt-3 flex-1 whitespace-pre-wrap break-words rounded-2xl border border-pink-100 bg-white p-4 font-mono text-xs leading-relaxed text-[#2e3060]"
+                >
+                  {brief.briefText}
+                </pre>
+
+                <div className="mt-4 flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    data-brief-copy
+                    onClick={() => void handleCopyBrief()}
+                    className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-2xl bg-gradient-to-r from-[#f27dab] to-[#8b5fbf] px-4 py-2.5 text-xs font-bold text-white shadow-sm transition-opacity hover:opacity-95"
+                  >
+                    <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                    复制需求简报
+                  </button>
+                  <Link
+                    to={brief.estimatorHref}
+                    data-brief-to-estimator
+                    className="inline-flex items-center justify-center gap-1.5 rounded-2xl border border-[#f2c4d8] bg-white px-4 py-2.5 text-xs font-bold text-[#e2548f] transition-colors hover:bg-pink-50"
+                  >
+                    <Calculator className="h-3.5 w-3.5" aria-hidden="true" />
+                    按此类型去估算
+                  </Link>
+                  <a
+                    href={`mailto:${EMAIL}?subject=${encodeURIComponent(brief.mailtoSubject)}&body=${encodeURIComponent(brief.briefText)}`}
+                    className="inline-flex items-center justify-center gap-1.5 rounded-2xl border border-[#e8dff0] bg-white px-4 py-2.5 text-xs font-bold text-[#4b4e9b] transition-colors hover:border-[#8b5fbf]"
+                  >
+                    <Send className="h-3.5 w-3.5" aria-hidden="true" />
+                    带简报发邮件
+                  </a>
+                </div>
+
+                {briefStatus && (
+                  <div
+                    role="status"
+                    aria-live="polite"
+                    data-brief-status
+                    className="mt-3 rounded-2xl bg-emerald-50 px-3.5 py-2 text-xs font-medium text-emerald-700"
+                  >
+                    {briefStatus}
+                  </div>
+                )}
+              </div>
             </div>
           </div>
         </div>

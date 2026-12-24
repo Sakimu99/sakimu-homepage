@@ -38,8 +38,11 @@ import {
 import { usePageMeta } from '@/hooks/usePageMeta'
 import {
   filterAdminOrders,
+  filterOrdersByDateWindow,
   MAX_FILTER_QUERY_CHARS,
   sortAdminOrders,
+  summarizeFilteredOrders,
+  type AdminDateWindow,
   type AdminOrderSortKey,
 } from '../../shared/filters.js'
 
@@ -85,6 +88,12 @@ const SORT_OPTIONS: { value: AdminOrderSortKey; label: string }[] = [
   { value: 'amount_desc', label: '金额从高到低' },
   { value: 'amount_asc', label: '金额从低到高' },
   { value: 'status', label: '按状态分组' },
+]
+
+const DATE_WINDOW_OPTIONS: { value: AdminDateWindow; label: string }[] = [
+  { value: 'all', label: '全部时间' },
+  { value: '7d', label: '近 7 天' },
+  { value: '30d', label: '近 30 天' },
 ]
 
 async function copyTextSafe(text: string): Promise<boolean> {
@@ -149,6 +158,7 @@ export default function Admin() {
   const [orders, setOrders] = useState<AdminOrder[]>([])
   const [stats, setStats] = useState<AdminStats | null>(null)
   const [status, setStatus] = useState('')
+  const [dateWindow, setDateWindow] = useState<AdminDateWindow>('all')
   const [sortKey, setSortKey] = useState<AdminOrderSortKey>('newest')
   const [searchQuery, setSearchQuery] = useState('')
   const [detailOrder, setDetailOrder] = useState<AdminOrder | null>(null)
@@ -250,6 +260,9 @@ export default function Admin() {
     setOrders([])
     setStats(null)
     setSearchQuery('')
+    setDateWindow('all')
+    setSortKey('newest')
+    setCopiedOrderNo('')
     setDetailOrder(null)
     setBillUrl('')
     setNotice('')
@@ -372,9 +385,15 @@ export default function Admin() {
   }
 
   const filteredOrders = useMemo(
-    () => sortAdminOrders(filterAdminOrders(orders, { query: searchQuery }), sortKey),
-    [orders, searchQuery, sortKey],
+    () =>
+      sortAdminOrders(
+        filterAdminOrders(filterOrdersByDateWindow(orders, dateWindow), { query: searchQuery }),
+        sortKey,
+      ),
+    [orders, dateWindow, searchQuery, sortKey],
   )
+
+  const filteredSummary = useMemo(() => summarizeFilteredOrders(filteredOrders), [filteredOrders])
 
   return (
     <main className="min-h-screen bg-[#faf7fc]">
@@ -567,6 +586,36 @@ export default function Admin() {
               })}
               <span role="status" aria-live="polite" data-admin-match-count className="ml-auto text-xs text-[#8b8fd0]">
                 当前显示 {filteredOrders.length} / {orders.length} 条
+              </span>
+            </div>
+
+            <div className="mt-2.5 flex flex-wrap items-center gap-2" role="group" aria-label="按创建时间窗口筛选">
+              {DATE_WINDOW_OPTIONS.map((option) => {
+                const active = dateWindow === option.value
+                return (
+                  <button
+                    key={option.value}
+                    type="button"
+                    data-admin-window={option.value}
+                    aria-pressed={active}
+                    onClick={() => setDateWindow(option.value)}
+                    className={`rounded-full border px-3 py-1 text-xs font-semibold transition-colors ${
+                      active
+                        ? 'border-[#8b5fbf] bg-purple-50 text-[#8b5fbf]'
+                        : 'border-pink-100 bg-white text-[#6b6e9e] hover:border-[#d8c4f2]'
+                    }`}
+                  >
+                    {option.label}
+                  </button>
+                )
+              })}
+              <span
+                role="status"
+                aria-live="polite"
+                data-admin-filtered-summary
+                className="ml-auto text-xs font-semibold text-[#4b4e9b]"
+              >
+                筛选结果：{filteredSummary.matchedCount} 条 · 已支付 {filteredSummary.paidCount} 笔 · 小计 ¥{filteredSummary.paidSubtotal}
               </span>
             </div>
 

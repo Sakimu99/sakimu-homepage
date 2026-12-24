@@ -12,6 +12,15 @@ export const ADMIN_ORDER_SORT_KEYS = Object.freeze([
   'status',
 ])
 
+export const ADMIN_DATE_WINDOWS = Object.freeze(['all', '7d', '30d'])
+
+const DATE_WINDOW_DAYS = Object.freeze({
+  '7d': 7,
+  '30d': 30,
+})
+
+const PAID_SUBTOTAL_STATUSES = new Set(['PAID', 'PARTIALLY_REFUNDED'])
+
 const STATUS_SORT_RANK = Object.freeze({
   PAID: 1,
   PARTIALLY_REFUNDED: 2,
@@ -161,4 +170,52 @@ export function sortAdminOrders(orders = [], sortKey = 'newest') {
   })
 
   return copy
+}
+
+/**
+ * 按创建时间窗口过滤后台订单（all | 7d | 30d）；启用时间窗口时排除缺失或非法 created_at。
+ */
+export function filterOrdersByDateWindow(orders = [], windowKey = 'all', nowMs = Date.now()) {
+  if (!Array.isArray(orders)) return []
+  const validOrders = orders.filter((item) => item && typeof item === 'object')
+  const days = DATE_WINDOW_DAYS[windowKey]
+  if (!days) return validOrders
+
+  const refNow = typeof nowMs === 'number' && Number.isFinite(nowMs) ? nowMs : Date.now()
+  const cutoffMs = refNow - days * 24 * 60 * 60 * 1000
+  return validOrders.filter((order) => {
+    const createdMs = parseIsoMs(order.created_at)
+    return Number.isFinite(createdMs) && createdMs >= cutoffMs
+  })
+}
+
+/**
+ * 计算当前筛选订单集合的整数分精确已支付小计（避免浮点数精度漂移）。
+ */
+export function summarizeFilteredOrders(orders = []) {
+  if (!Array.isArray(orders)) {
+    return { matchedCount: 0, paidCount: 0, paidSubtotalCents: 0, paidSubtotal: '0.00' }
+  }
+  let matchedCount = 0
+  let paidCount = 0
+  let paidSubtotalCents = 0
+
+  for (const order of orders) {
+    if (!order || typeof order !== 'object') continue
+    matchedCount += 1
+    if (PAID_SUBTOTAL_STATUSES.has(order.status)) {
+      paidCount += 1
+      const num = Number(order.amount)
+      if (Number.isFinite(num) && num > 0) {
+        paidSubtotalCents += Math.round(num * 100)
+      }
+    }
+  }
+
+  return {
+    matchedCount,
+    paidCount,
+    paidSubtotalCents,
+    paidSubtotal: (paidSubtotalCents / 100).toFixed(2),
+  }
 }

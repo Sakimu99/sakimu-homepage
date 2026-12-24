@@ -10,13 +10,22 @@ import {
   parseEstimatorDeepLink,
 } from '../shared/estimator.js'
 import {
+  ADMIN_DATE_WINDOWS,
   ADMIN_ORDER_SORT_KEYS,
   MAX_FILTER_QUERY_CHARS,
   extractCaseKinds,
   filterAdminOrders,
   filterCases,
+  filterOrdersByDateWindow,
   sortAdminOrders,
+  summarizeFilteredOrders,
 } from '../shared/filters.js'
+import {
+  BRIEF_PROJECT_TYPES,
+  MAX_BRIEF_GOAL_CHARS,
+  buildProjectBrief,
+  sanitizeBriefText,
+} from '../shared/brief.js'
 import {
   MAX_CSV_EXPORT_ROWS,
   buildOrdersCsv,
@@ -319,5 +328,58 @@ describe('case-study & admin order filter helpers', () => {
       sample.map((o) => o.out_trade_no),
       originalIds,
     )
+  })
+
+  it('filters orders by 7d/30d date windows and computes cent-exact paid subtotals without float drift', () => {
+    assert.deepEqual(ADMIN_DATE_WINDOWS, ['all', '7d', '30d'])
+    const nowMs = Date.parse('2026-12-24T12:00:00.000Z')
+    const orders = [
+      { out_trade_no: 'SM1', status: 'PAID', amount: '0.10', created_at: '2026-12-22T12:00:00.000Z' }, // 2d ago
+      { out_trade_no: 'SM2', status: 'PARTIALLY_REFUNDED', amount: '0.20', created_at: '2026-12-10T12:00:00.000Z' }, // 14d ago
+      { out_trade_no: 'SM3', status: 'PAID', amount: '5.00', created_at: '2026-11-01T12:00:00.000Z' }, // 53d ago
+      { out_trade_no: 'SM4', status: 'PENDING', amount: '5.00', created_at: '2026-12-23T12:00:00.000Z' }, // 1d ago, unpaid
+      { out_trade_no: 'SM5', status: 'PAID', amount: '5.00', created_at: null }, // invalid date
+    ]
+
+    assert.equal(filterOrdersByDateWindow(orders, 'all', nowMs).length, 5)
+    assert.deepEqual(
+      filterOrdersByDateWindow(orders, '7d', nowMs).map((o) => o.out_trade_no),
+      ['SM1', 'SM4'],
+    )
+    assert.deepEqual(
+      filterOrdersByDateWindow(orders, '30d', nowMs).map((o) => o.out_trade_no),
+      ['SM1', 'SM2', 'SM4'],
+    )
+
+    // 0.10 + 0.20 must be exact 0.30 (30 cents), excluding PENDING SM4
+    const summary30d = summarizeFilteredOrders(filterOrdersByDateWindow(orders, '30d', nowMs))
+    assert.deepEqual(summary30d, {
+      matchedCount: 3,
+      paidCount: 2,
+      paidSubtotalCents: 30,
+      paidSubtotal: '0.30',
+    })
+  })
+
+  it('builds sanitized project requirement briefs aligned to PROJECT_TYPES with whitelisted estimator deep links', () => {
+    for (const item of BRIEF_PROJECT_TYPES) {
+      assert.ok(PROJECT_TYPES.includes(item.value), `${item.value} must exist in PROJECT_TYPES`)
+    }
+    const brief = buildProjectBrief({
+      projectType: '管理系统',
+      goal: '  需要多角色权限\x00与报表导出\n支持私有部署  ',
+      reference: 'https://sakimu.cn',
+    })
+    assert.equal(brief.projectType, '管理系统')
+    assert.equal(brief.estimatorTypeId, 'admin-ops')
+    assert.equal(brief.estimatorHref, '/?est_type=admin-ops#estimator')
+    assert.ok(brief.briefText.includes('- 项目类型：管理系统'))
+    assert.ok(brief.briefText.includes('需要多角色权限与报表导出 支持私有部署'))
+    assert.ok(brief.briefText.includes('- 参考案例：https://sakimu.cn'))
+
+    // Unknown options fall back cleanly; goal text capped to MAX_BRIEF_GOAL_CHARS
+    const fallback = buildProjectBrief({ projectType: 'invalid', scale: 'bad', timeline: 'bad', budget: 'bad' })
+    assert.equal(fallback.projectType, 'AI 应用')
+    assert.equal(sanitizeBriefText('a'.repeat(MAX_BRIEF_GOAL_CHARS + 50)).length, MAX_BRIEF_GOAL_CHARS)
   })
 })
