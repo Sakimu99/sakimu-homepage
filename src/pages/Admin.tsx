@@ -49,9 +49,12 @@ import {
   type AdminOrderSortKey,
 } from '../../shared/filters.js'
 import {
+  buildFilteredOrdersCsv,
   computeFilteredShareSummary,
   computePeriodComparison,
   computeProjectTypeBreakdown,
+  computeRefundAndNetMetrics,
+  MAX_CSV_EXPORT_ROWS,
 } from '../../shared/order-analytics.js'
 import {
   buildOrderLifecycleSteps,
@@ -184,6 +187,8 @@ export default function Admin() {
   const copyTimerRef = useRef<number | undefined>(undefined)
   const followUpTimerRef = useRef<number | undefined>(undefined)
   const reconcileTimerRef = useRef<number | undefined>(undefined)
+  const blobUrlsRef = useRef<Set<string>>(new Set())
+  const blobTimersRef = useRef<Set<number>>(new Set())
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
@@ -237,11 +242,17 @@ export default function Admin() {
   }, [token, status, load])
 
   useEffect(() => {
+    const urls = blobUrlsRef.current
+    const timers = blobTimersRef.current
     return () => {
       actionControllerRef.current?.abort()
       if (copyTimerRef.current !== undefined) window.clearTimeout(copyTimerRef.current)
       if (followUpTimerRef.current !== undefined) window.clearTimeout(followUpTimerRef.current)
       if (reconcileTimerRef.current !== undefined) window.clearTimeout(reconcileTimerRef.current)
+      for (const timerId of timers) window.clearTimeout(timerId)
+      timers.clear()
+      for (const url of urls) URL.revokeObjectURL(url)
+      urls.clear()
     }
   }, [])
 
@@ -444,6 +455,10 @@ export default function Admin() {
     () => computeFilteredShareSummary(filteredOrders, orders),
     [filteredOrders, orders],
   )
+  const refundNetMetrics = useMemo(
+    () => computeRefundAndNetMetrics(filteredOrders),
+    [filteredOrders],
+  )
   const periodCompare = useMemo(
     () => computePeriodComparison(orders, compareDays, nowMs),
     [orders, compareDays, nowMs],
@@ -453,6 +468,38 @@ export default function Admin() {
     () => (detailOrder ? buildOrderLifecycleSteps(detailOrder) : []),
     [detailOrder],
   )
+
+  function handleExportFilteredCsv() {
+    if (filteredOrders.length === 0) {
+      setError('')
+      setNotice('当前筛选结果为空，暂无可导出的订单')
+      return
+    }
+    const csv = buildFilteredOrdersCsv(filteredOrders)
+    const exportedRows = Math.min(filteredOrders.length, MAX_CSV_EXPORT_ROWS)
+    const filename = `sakimu-orders-filtered-${todayString()}.csv`
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' })
+    const objectUrl = URL.createObjectURL(blob)
+    blobUrlsRef.current.add(objectUrl)
+    try {
+      const anchor = document.createElement('a')
+      anchor.href = objectUrl
+      anchor.download = filename
+      anchor.style.display = 'none'
+      document.body.appendChild(anchor)
+      anchor.click()
+      anchor.remove()
+    } finally {
+      const timerId = window.setTimeout(() => {
+        URL.revokeObjectURL(objectUrl)
+        blobUrlsRef.current.delete(objectUrl)
+        blobTimersRef.current.delete(timerId)
+      }, 1000)
+      blobTimersRef.current.add(timerId)
+    }
+    setError('')
+    setNotice(`已导出当前筛选 CSV（${exportedRows} 条，${filename}）`)
+  }
 
   async function handleCopyReconciliation() {
     const statusLabel = STATUS_OPTIONS.find((opt) => opt.value === status)?.label ?? '全部订单'
@@ -745,6 +792,38 @@ export default function Admin() {
 
             {orders.length > 0 && (
               <div
+                aria-label="净实收与客单价退款指标"
+                data-admin-net-metrics
+                className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3"
+              >
+                {[
+                  {
+                    label: '净实收 (CNY · 扣退款)',
+                    value: `¥${refundNetMetrics.netPaidAmount}`,
+                    hint: `已付总额 ¥${refundNetMetrics.grossPaidAmount} · 已退 ¥${refundNetMetrics.refundedAmount}`,
+                  },
+                  {
+                    label: '平均客单价 AOV (CNY)',
+                    value: `¥${refundNetMetrics.aovAmount}`,
+                    hint: `基于 ${refundNetMetrics.paidOriginCount} 笔已付订单（净 AOV ¥${refundNetMetrics.netAovAmount}）`,
+                  },
+                  {
+                    label: '退款率 (按已付单数)',
+                    value: `${refundNetMetrics.refundRatePct.toFixed(1)}%`,
+                    hint: `含退款 ${refundNetMetrics.refundedOrderCount} 笔 · 金额退款率 ${refundNetMetrics.refundAmountRatePct.toFixed(1)}%`,
+                  },
+                ].map((item) => (
+                  <div key={item.label} className="min-w-0 rounded-2xl border border-pink-100 bg-white px-4 py-3">
+                    <div className="text-[11px] text-[#8b8fd0]">{item.label}</div>
+                    <div className="mt-1 font-mono text-lg font-black text-[#2e3060]">{item.value}</div>
+                    <div className="mt-0.5 text-[11px] text-[#8b8fd0]">{item.hint}</div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {orders.length > 0 && (
+              <div
                 role="status"
                 aria-live="polite"
                 data-admin-share-banner
@@ -771,6 +850,16 @@ export default function Admin() {
                     当前筛选 CSV 预览：将导出 {filteredShare.exportableCsvRows} 条
                     {filteredShare.csvTruncated ? '（已按 500 条上限截断）' : ''}
                   </span>
+                  <button
+                    type="button"
+                    data-admin-export-filtered-csv
+                    disabled={filteredOrders.length === 0}
+                    onClick={handleExportFilteredCsv}
+                    className="inline-flex items-center gap-1 rounded-full border border-pink-200 bg-white px-3 py-1 text-[11px] font-semibold text-[#e2548f] transition-colors hover:border-[#f27dab] hover:bg-pink-50 disabled:opacity-50"
+                  >
+                    <FileSpreadsheet className="h-3 w-3" aria-hidden="true" />
+                    <span>导出当前筛选 CSV</span>
+                  </button>
                   <button
                     type="button"
                     data-admin-copy-reconciliation

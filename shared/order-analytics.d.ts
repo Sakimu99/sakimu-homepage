@@ -57,9 +57,31 @@ export interface PeriodComparisonSummary {
   trend: PeriodComparisonTrend
 }
 
+export interface RefundAndNetMetrics {
+  paidOriginCount: number
+  refundedOrderCount: number
+  grossPaidCents: number
+  refundedCents: number
+  netPaidCents: number
+  aovCents: number
+  netAovCents: number
+  grossPaidAmount: string
+  refundedAmount: string
+  netPaidAmount: string
+  aovAmount: string
+  netAovAmount: string
+  refundRatePct: number
+  refundAmountRatePct: number
+}
+
 export declare function sanitizeCsvCell(raw: unknown): string
 export declare function escapeCsvField(raw: unknown): string
 export declare function buildOrdersCsv(orders?: readonly unknown[], statusLabels?: Record<string, string>): string
+export declare function buildFilteredOrdersCsv(
+  orders?: readonly unknown[],
+  statusLabels?: Record<string, string>,
+): string
+export declare function computeRefundAndNetMetrics(orders?: readonly unknown[]): RefundAndNetMetrics
 export declare function computeProjectTypeBreakdown(orders?: readonly unknown[]): ProjectTypeBreakdownSummary
 export declare function computeFilteredShareSummary(
   filteredOrders?: readonly unknown[],

@@ -227,6 +227,18 @@ async function runWithNodePlaywright(chromium, origin) {
           await page.locator('#deposit button[type="submit"]').click()
           const alertText = await page.locator('#deposit [role="alert"]').textContent()
           if (!alertText || !alertText.includes('称呼')) failures.push(`deposit empty validation missing: ${alertText}`)
+
+          // 首页 FAQ 实时关键词检索与一键重置（0 网络请求）
+          await page.fill('#faq-search', 'NDA')
+          const faqMatchCnt = await page.locator('[data-faq-item]').count()
+          const faqStatusTxt = (await page.locator('[data-faq-status]').textContent()) || ''
+          await page.fill('#faq-search', 'zzzzfaqnomatch')
+          const faqEmptyCnt = await page.locator('[data-faq-item]').count()
+          await page.click('[data-faq-reset]')
+          const faqRestoredCnt = await page.locator('[data-faq-item]').count()
+          if (faqMatchCnt !== 1 || !faqStatusTxt.includes('命中 1 / 5') || faqEmptyCnt !== 0 || faqRestoredCnt !== 5) {
+            failures.push(`home FAQ search/reset failed (match=${faqMatchCnt}, status=${faqStatusTxt}, empty=${faqEmptyCnt}, restored=${faqRestoredCnt})`)
+          }
         }
         if (vpName === 'desktop' && spec.path === '/deposit/admin') {
           await page.locator('form button[type="submit"]').click()
@@ -517,6 +529,10 @@ async function runWithNodePlaywright(chromium, origin) {
     if (!kpiText.includes('支付转化率') || !kpiText.includes('已收定金 (CNY)')) {
       failures.push(`e2e: admin conversion KPI cards missing: ${kpiText}`)
     }
+    const netMetricsText = (await e2ePage.locator('[data-admin-net-metrics]').textContent()) || ''
+    if (!netMetricsText.includes('净实收') || !netMetricsText.includes('平均客单价 AOV') || !netMetricsText.includes('退款率')) {
+      failures.push(`e2e: admin net/AOV/refund metrics missing: ${netMetricsText}`)
+    }
     const breakdownText = (await e2ePage.locator('[data-admin-type-breakdown]').textContent()) || ''
     if (!breakdownText.includes('管理系统') || !breakdownText.includes('订单 1')) {
       failures.push(`e2e: admin project-type breakdown card missing or stale: ${breakdownText}`)
@@ -558,6 +574,8 @@ async function runWithNodePlaywright(chromium, origin) {
     await e2ePage.click('[data-admin-copy-reconciliation]')
     await e2ePage.locator('[data-admin-copy-reconciliation]', { hasText: '已复制汇总' }).waitFor({ timeout: 5000 })
     await e2ePage.locator('[role="status"]', { hasText: '已复制财务对账汇总' }).waitFor({ timeout: 5000 })
+    await e2ePage.click('[data-admin-export-filtered-csv]')
+    await e2ePage.locator('[role="status"]', { hasText: '已导出当前筛选 CSV（1 条' }).waitFor({ timeout: 5000 })
     await e2ePage.click('[data-compare-days="30"]')
     const cmp30Pressed = await e2ePage.locator('[data-compare-days="30"]').getAttribute('aria-pressed')
     const cmp30Text = (await e2ePage.locator('[data-admin-period-compare]').textContent()) || ''
@@ -737,6 +755,15 @@ with sync_playwright() as p:
                 txt = page.locator('#deposit [role="alert"]').text_content() or ""
                 if "称呼" not in txt:
                     failures.append(f"deposit empty validation missing: {txt}")
+                page.fill("#faq-search", "NDA")
+                faq_match = page.locator("[data-faq-item]").count()
+                faq_st = page.locator("[data-faq-status]").text_content() or ""
+                page.fill("#faq-search", "zzzzfaqnomatch")
+                faq_empty = page.locator("[data-faq-item]").count()
+                page.click("[data-faq-reset]")
+                faq_rest = page.locator("[data-faq-item]").count()
+                if faq_match != 1 or "命中 1 / 5" not in faq_st or faq_empty != 0 or faq_rest != 5:
+                    failures.append(f"home FAQ search/reset failed (match={faq_match}, status={faq_st}, empty={faq_empty}, restored={faq_rest})")
             if vp_name == "desktop" and route == "/deposit/admin":
                 page.locator('form button[type="submit"]').click()
                 txt = page.locator('form [role="alert"]').text_content() or ""
@@ -951,6 +978,9 @@ with sync_playwright() as p:
     kpi_txt = e2e_page.locator('[aria-label="订单转化概览"]').text_content() or ""
     if "支付转化率" not in kpi_txt or "已收定金 (CNY)" not in kpi_txt:
         failures.append(f"e2e: admin conversion KPI cards missing: {kpi_txt}")
+    net_txt = e2e_page.locator('[data-admin-net-metrics]').text_content() or ""
+    if "净实收" not in net_txt or "平均客单价 AOV" not in net_txt or "退款率" not in net_txt:
+        failures.append(f"e2e: admin net/AOV/refund metrics missing: {net_txt}")
     brk_txt = e2e_page.locator('[data-admin-type-breakdown]').text_content() or ""
     if "管理系统" not in brk_txt or "订单 1" not in brk_txt:
         failures.append(f"e2e: admin project-type breakdown card missing or stale: {brk_txt}")
@@ -983,6 +1013,8 @@ with sync_playwright() as p:
     e2e_page.click('[data-admin-copy-reconciliation]')
     e2e_page.locator('[data-admin-copy-reconciliation]', has_text="已复制汇总").wait_for(timeout=5000)
     e2e_page.locator('[role="status"]', has_text="已复制财务对账汇总").wait_for(timeout=5000)
+    e2e_page.click('[data-admin-export-filtered-csv]')
+    e2e_page.locator('[role="status"]', has_text="已导出当前筛选 CSV（1 条").wait_for(timeout=5000)
     e2e_page.click('[data-compare-days="30"]')
     cmp30_on = e2e_page.locator('[data-compare-days="30"]').get_attribute("aria-pressed")
     cmp30_txt = e2e_page.locator('[data-admin-period-compare]').text_content() or ""
@@ -1071,7 +1103,7 @@ print(json.dumps({"checks": checks, "failures": failures}))
 
   for (const bin of process.platform === 'win32' ? ['python', 'python3'] : ['python3', 'python']) {
     const res = await new Promise((resolveRun) => {
-      const child = spawn(bin, ['-c', pyScript, origin, JSON.stringify(ROUTES), ADMIN_TOKEN], { stdio: ['ignore', 'pipe', 'pipe'] })
+      const child = spawn(bin, ['-', origin, JSON.stringify(ROUTES), ADMIN_TOKEN], { stdio: ['pipe', 'pipe', 'pipe'] })
       let stdout = ''
       let stderr = ''
       child.stdout.on('data', (chunk) => {
@@ -1082,6 +1114,7 @@ print(json.dumps({"checks": checks, "failures": failures}))
       })
       child.on('error', (error) => resolveRun({ error }))
       child.on('close', (status) => resolveRun({ status, stdout, stderr }))
+      child.stdin.end(pyScript)
     })
     if (res.error) continue
     const lines = (res.stdout || '').trim().split(/\r?\n/)

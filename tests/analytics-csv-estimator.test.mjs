@@ -40,10 +40,12 @@ import {
 } from '../shared/brief.js'
 import {
   MAX_CSV_EXPORT_ROWS,
+  buildFilteredOrdersCsv,
   buildOrdersCsv,
   computeFilteredShareSummary,
   computePeriodComparison,
   computeProjectTypeBreakdown,
+  computeRefundAndNetMetrics,
   enrichAdminStats,
   escapeCsvField,
   sanitizeCsvCell,
@@ -877,5 +879,87 @@ describe('case-study & admin order filter helpers', () => {
 
     const emptyMd = formatServiceComparisonMarkdown([])
     assert.ok(emptyMd.includes('暂无可导出的服务方案'))
+  })
+
+  it('builds OWASP CWE-1236 formula-safe RFC 4180 filtered CSV with UTF-8 BOM, CRLF, and zero secret leaks', () => {
+    const csv = buildFilteredOrdersCsv([
+      {
+        out_trade_no: 'SM202612250001',
+        status: 'PAID',
+        amount: '5.50',
+        refunded_amount: '0.00',
+        pay_method: 'page',
+        buyer: {
+          name: '=CMD|\' /C calc\'!A0',
+          contact: '+13800001111',
+          type: '-2+3',
+          remark: '@SUM(A1:A2), "quoted"\nline2',
+        },
+        trade_no: '   =HYPERLINK("https://evil.example")',
+        created_at: '\t=1+1',
+        paid_at: '\r=2+2',
+        admin_token: 'SUPER_SECRET_SHOULD_NOT_APPEAR',
+      },
+    ])
+
+    assert.ok(csv.startsWith('\uFEFF订单号,状态,状态码,金额(CNY)'))
+    assert.ok(csv.includes('\r\n'))
+    assert.ok(csv.includes('已支付'))
+    // All 6 OWASP CWE-1236 vectors (=, +, -, @, \t, \r) + leading whitespace formula neutralized with leading "'"
+    assert.ok(csv.includes("'=CMD|"))
+    assert.ok(csv.includes("'+13800001111"))
+    assert.ok(csv.includes("'-2+3"))
+    assert.ok(csv.includes('"\'@SUM(A1:A2), ""quoted""\nline2"'))
+    assert.ok(csv.includes('"\'   =HYPERLINK(""https://evil.example"")"'))
+    assert.ok(csv.includes('"\'\t=1+1"'))
+    assert.ok(csv.includes('"\'\r=2+2"'))
+    assert.ok(!csv.includes('SUPER_SECRET_SHOULD_NOT_APPEAR'))
+  })
+
+  it('computes integer-cent net revenue, AOV, and refund rate with strict zero-denominator safety', () => {
+    const empty = computeRefundAndNetMetrics([])
+    assert.deepEqual(empty, {
+      paidOriginCount: 0,
+      refundedOrderCount: 0,
+      grossPaidCents: 0,
+      refundedCents: 0,
+      netPaidCents: 0,
+      aovCents: 0,
+      netAovCents: 0,
+      grossPaidAmount: '0.00',
+      refundedAmount: '0.00',
+      netPaidAmount: '0.00',
+      aovAmount: '0.00',
+      netAovAmount: '0.00',
+      refundRatePct: 0,
+      refundAmountRatePct: 0,
+    })
+
+    const metrics = computeRefundAndNetMetrics([
+      { status: 'PAID', amount: '10.00', refunded_amount: '0.00' },
+      { status: 'PARTIALLY_REFUNDED', amount: '20.00', refunded_amount: '5.00' },
+      { status: 'REFUNDED', amount: '30.00', refunded_amount: '30.00' },
+      { status: 'PENDING', amount: '100.00' },
+      { status: 'CLOSED', amount: '100.00' },
+    ])
+
+    // Paid origin: 3 orders, gross 6000c (60.00), refunded 3500c (35.00), net 2500c (25.00)
+    // AOV = 6000/3 = 2000c (20.00), netAOV = round(2500/3) = 833c (8.33)
+    // refundRatePct = 2/3 = 66.7%, refundAmountRatePct = 3500/6000 = 58.3%
+    assert.equal(metrics.paidOriginCount, 3)
+    assert.equal(metrics.refundedOrderCount, 2)
+    assert.equal(metrics.grossPaidCents, 6000)
+    assert.equal(metrics.refundedCents, 3500)
+    assert.equal(metrics.netPaidCents, 2500)
+    assert.equal(metrics.aovCents, 2000)
+    assert.equal(metrics.netAovCents, 833)
+    assert.equal(metrics.grossPaidAmount, '60.00')
+    assert.equal(metrics.refundedAmount, '35.00')
+    assert.equal(metrics.netPaidAmount, '25.00')
+    assert.equal(metrics.aovAmount, '20.00')
+    assert.equal(metrics.netAovAmount, '8.33')
+    assert.equal(metrics.refundRatePct, 66.7)
+    assert.equal(metrics.refundAmountRatePct, 58.3)
+    assert.deepEqual(computeRefundAndNetMetrics(null), empty)
   })
 })

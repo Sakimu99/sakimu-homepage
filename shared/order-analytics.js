@@ -23,6 +23,14 @@ const FORMULA_LEADING_RE = /^[=+\-@\t\r]/
 const FORMULA_TRIMMED_RE = /^[=+\-@]/
 const CSV_NEEDS_QUOTE_RE = /[",\r\n\t]/
 const PAID_REVENUE_STATUSES = new Set(['PAID', 'PARTIALLY_REFUNDED'])
+const PAID_GROSS_STATUSES = new Set(['PAID', 'PARTIALLY_REFUNDED', 'REFUNDED'])
+const DEFAULT_STATUS_LABELS = Object.freeze({
+  PENDING: '待支付',
+  PAID: '已支付',
+  PARTIALLY_REFUNDED: '部分退款',
+  REFUNDED: '已退款',
+  CLOSED: '已关闭',
+})
 
 function toSafeInt(value) {
   const num = Number(value)
@@ -120,6 +128,78 @@ export function buildOrdersCsv(orders = [], statusLabels = {}) {
   }
 
   return `\uFEFF${rows.join('\r\n')}\r\n`
+}
+
+/**
+ * 纯前端当前筛选结果 CSV 导出（UTF-8 BOM + RFC 4180 CRLF + OWASP CWE-1236 公式中和 + 默认中文状态文案，零敏感凭据）。
+ */
+export function buildFilteredOrdersCsv(orders = [], statusLabels = {}) {
+  const mergedLabels =
+    statusLabels && typeof statusLabels === 'object'
+      ? { ...DEFAULT_STATUS_LABELS, ...statusLabels }
+      : DEFAULT_STATUS_LABELS
+  return buildOrdersCsv(orders, mergedLabels)
+}
+
+function rawRefundedCentsOf(order, amountCents) {
+  let cents = 0
+  if (order.refunded_amount !== undefined && order.refunded_amount !== null) {
+    cents = toSafeAmountCents(order.refunded_amount)
+  } else if (Array.isArray(order.refunds)) {
+    for (const item of order.refunds) {
+      cents += toSafeAmountCents(item?.amount)
+    }
+  }
+  return Math.min(amountCents, cents)
+}
+
+/**
+ * 纯整数分计算净实收、平均客单价 (AOV) 与退款率（零分母安全，绝不产生 NaN/Infinity）。
+ */
+export function computeRefundAndNetMetrics(orders = []) {
+  const list = Array.isArray(orders) ? orders.filter((o) => o && typeof o === 'object') : []
+
+  let paidOriginCount = 0
+  let refundedOrderCount = 0
+  let grossPaidCents = 0
+  let refundedCents = 0
+
+  for (const order of list) {
+    if (!PAID_GROSS_STATUSES.has(order.status)) continue
+    const amountCents = toSafeAmountCents(order.amount)
+    const refCents = rawRefundedCentsOf(order, amountCents)
+    paidOriginCount += 1
+    grossPaidCents += amountCents
+    refundedCents += refCents
+    if (refCents > 0 || order.status === 'REFUNDED' || order.status === 'PARTIALLY_REFUNDED') {
+      refundedOrderCount += 1
+    }
+  }
+
+  const netPaidCents = Math.max(0, grossPaidCents - refundedCents)
+  const aovCents = paidOriginCount > 0 ? Math.round(grossPaidCents / paidOriginCount) : 0
+  const netAovCents = paidOriginCount > 0 ? Math.round(netPaidCents / paidOriginCount) : 0
+  const refundRatePct =
+    paidOriginCount > 0 ? Number(((refundedOrderCount / paidOriginCount) * 100).toFixed(1)) : 0
+  const refundAmountRatePct =
+    grossPaidCents > 0 ? Number(((refundedCents / grossPaidCents) * 100).toFixed(1)) : 0
+
+  return {
+    paidOriginCount,
+    refundedOrderCount,
+    grossPaidCents,
+    refundedCents,
+    netPaidCents,
+    aovCents,
+    netAovCents,
+    grossPaidAmount: (grossPaidCents / 100).toFixed(2),
+    refundedAmount: (refundedCents / 100).toFixed(2),
+    netPaidAmount: (netPaidCents / 100).toFixed(2),
+    aovAmount: (aovCents / 100).toFixed(2),
+    netAovAmount: (netAovCents / 100).toFixed(2),
+    refundRatePct,
+    refundAmountRatePct,
+  }
 }
 
 /**
