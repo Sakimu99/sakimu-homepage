@@ -57,6 +57,7 @@ import {
   computeFilteredShareSummary,
   computeOrderAgingBucketsAndWeeklyTrend,
   computeOrderDaypartCadence,
+  computeOrderReconciliationSummary,
   computePaymentChannelSplit,
   computePeriodComparison,
   computeProjectTypeBreakdown,
@@ -479,6 +480,14 @@ export default function Admin() {
   const channelSplit = useMemo(() => computePaymentChannelSplit(filteredOrders), [filteredOrders])
   const customerCohorts = useMemo(() => computeCustomerFrequencyCohorts(filteredOrders), [filteredOrders])
   const daypartCadence = useMemo(() => computeOrderDaypartCadence(filteredOrders), [filteredOrders])
+  const reconciliationHealth = useMemo(
+    () =>
+      computeOrderReconciliationSummary(filteredOrders, {
+        nowMs,
+        stalePendingHours: ORDER_AGING_WARN_HOURS,
+      }),
+    [filteredOrders, nowMs],
+  )
   const latencyFunnel = useMemo(
     () => computeConversionLatencyAndTierFunnel(filteredOrders),
     [filteredOrders],
@@ -929,6 +938,81 @@ export default function Admin() {
                   </div>
                 ))}
               </div>
+            )}
+
+            {orders.length > 0 && (
+              <section
+                aria-label="资金对账健康评分卡"
+                data-admin-reconciliation-scorecard
+                data-reconciliation-status={reconciliationHealth.status}
+                data-reconciliation-grade={reconciliationHealth.grade}
+                className="mt-4 rounded-3xl border border-pink-100 bg-white p-4 shadow-sm sm:p-5"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h2 className="text-xs font-black tracking-wide text-[#2e3060]">
+                      资金对账健康评分卡（零 PII · 整数分守恒）
+                    </h2>
+                    <span
+                      className={`rounded-full px-2.5 py-0.5 font-mono text-[11px] font-bold tabular-nums ${
+                        reconciliationHealth.status === 'attention'
+                          ? 'bg-rose-50 text-rose-700'
+                          : reconciliationHealth.status === 'watch'
+                            ? 'bg-amber-50 text-amber-800'
+                            : 'bg-emerald-50 text-emerald-700'
+                      }`}
+                    >
+                      {reconciliationHealth.healthScore}/100 · 等级 {reconciliationHealth.grade}
+                    </span>
+                  </div>
+                  <span className="font-mono text-[11px] tabular-nums text-[#8b8fd0]">
+                    下单总额 ¥{reconciliationHealth.grossBookedAmount} · 超 24h 卡单 {reconciliationHealth.stuckPendingCount} 笔
+                  </span>
+                </div>
+                <div className="mt-3 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+                  {[
+                    {
+                      label: '净实收 (CNY)',
+                      value: `¥${reconciliationHealth.netRealizedAmount}`,
+                      sub: `回款率 ${reconciliationHealth.collectionRatePct.toFixed(1)}%`,
+                    },
+                    {
+                      label: '应收待付 (CNY)',
+                      value: `¥${reconciliationHealth.pendingReceivableAmount}`,
+                      sub: `待付 ${reconciliationHealth.pendingCount} 笔`,
+                    },
+                    {
+                      label: '累计退款 (CNY)',
+                      value: `¥${reconciliationHealth.refundedAmount}`,
+                      sub: `退款率 ${reconciliationHealth.refundRatePct.toFixed(1)}%`,
+                    },
+                    {
+                      label: '关闭取消 (CNY)',
+                      value: `¥${reconciliationHealth.cancelledAmount}`,
+                      sub: `取消率 ${reconciliationHealth.cancellationRatePct.toFixed(1)}%`,
+                    },
+                  ].map((cell) => (
+                    <div key={cell.label} className="min-w-0 rounded-2xl border border-pink-50 bg-[#fffafc] p-3">
+                      <div className="text-[11px] text-[#8b8fd0]">{cell.label}</div>
+                      <div className="mt-1 font-mono text-base font-black tabular-nums text-[#2e3060]">
+                        {cell.value}
+                      </div>
+                      <div className="mt-0.5 font-mono text-[11px] tabular-nums text-[#6b6e9e]">
+                        {cell.sub}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+                {reconciliationHealth.remediationHints.length > 0 && (
+                  <ul className="mt-2.5 space-y-1 text-[11px] text-[#6b6e9e]">
+                    {reconciliationHealth.remediationHints.map((hint) => (
+                      <li key={hint} className="rounded-xl bg-[#fffafc] px-3 py-1.5">
+                        · {hint}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </section>
             )}
 
             {orders.length > 0 && (

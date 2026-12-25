@@ -478,13 +478,29 @@ async function runWithNodePlaywright(chromium, origin) {
       console.log('  ✓ e2e     /services timeline CTA -> /contact 4-stage preview (0 API reqs)')
     }
 
-    // /cases 详情抽屉 -> /contact 白名单预填简报（0 额外业务 API 请求）
+    // /cases 详情抽屉 -> 规格书复制 + 双案例对比简报复制 + @media print 隐藏按钮 + /contact 白名单预填简报（0 额外业务 API 请求）
     await e2ePage.goto(`${origin}/cases`, { waitUntil: 'networkidle' })
     let caseDeepApiHits = 0
     const onCaseDeepReq = (req) => {
       if (req.url().includes('/api/') && !req.url().includes('/api/deposit/config')) caseDeepApiHits += 1
     }
     e2ePage.on('request', onCaseDeepReq)
+    await e2ePage.click('[data-case-copy-spec="studio-site"]')
+    await e2ePage.locator('[data-case-compare-status]', { hasText: '已复制「咲梦工作室官网」交付规格书 Markdown' }).waitFor({ timeout: 5000 })
+    await e2ePage.click('[data-case-compare-toggle="studio-site"]')
+    await e2ePage.click('[data-case-compare-toggle="payment-admin"]')
+    await e2ePage.click('[data-case-compare-copy]')
+    await e2ePage.locator('[data-case-compare-status]', { hasText: '已复制双案例横向对比简报 Markdown' }).waitFor({ timeout: 5000 })
+    await e2ePage.emulateMedia({ media: 'print' })
+    const casesPrintBtnDisp = await e2ePage.evaluate(() => {
+      const el = document.querySelector('[data-cases-print]')
+      return el ? getComputedStyle(el).display : 'missing'
+    })
+    await e2ePage.emulateMedia({ media: 'screen' })
+    if (casesPrintBtnDisp !== 'none') {
+      failures.push(`e2e: /cases print button did not hide under @media print (disp=${casesPrintBtnDisp})`)
+    }
+    await e2ePage.click('[data-case-compare-clear]')
     await e2ePage.click('[data-case-detail="payment-admin"]')
     await e2ePage.locator('[data-case-dialog]', { hasText: '标准交付清单' }).waitFor({ timeout: 5000 })
     await e2ePage.click('[data-case-to-brief="payment-admin"]')
@@ -669,6 +685,11 @@ async function runWithNodePlaywright(chromium, origin) {
     const anomalyText = (await e2ePage.locator('[data-admin-anomaly-banner]').textContent()) || ''
     if (anomalyStatus !== 'healthy' || !anomalyText.includes('经营健康')) {
       failures.push(`e2e: admin anomaly banner unexpected: status=${anomalyStatus} text=${anomalyText}`)
+    }
+    const recScorecardGrade = await e2ePage.locator('[data-admin-reconciliation-scorecard]').getAttribute('data-reconciliation-grade')
+    const recScorecardText = (await e2ePage.locator('[data-admin-reconciliation-scorecard]').textContent()) || ''
+    if (!recScorecardGrade || !recScorecardText.includes('资金对账健康评分卡') || !recScorecardText.includes('应收待付')) {
+      failures.push(`e2e: admin reconciliation scorecard missing (grade=${recScorecardGrade}): ${recScorecardText}`)
     }
     const agingBucketCount = await e2ePage.locator('[data-admin-aging-buckets] [data-aging-bucket]').count()
     const weeklyBucketCount = await e2ePage.locator('[data-admin-weekly-trend] [data-weekly-bucket]').count()
@@ -1112,6 +1133,18 @@ with sync_playwright() as p:
     case_deep_hits = []
     on_case_deep_req = lambda req: case_deep_hits.append(req.url) if ("/api/" in req.url and "/api/deposit/config" not in req.url) else None
     e2e_page.on("request", on_case_deep_req)
+    e2e_page.click('[data-case-copy-spec="studio-site"]')
+    e2e_page.locator('[data-case-compare-status]', has_text="已复制「咲梦工作室官网」交付规格书 Markdown").wait_for(timeout=5000)
+    e2e_page.click('[data-case-compare-toggle="studio-site"]')
+    e2e_page.click('[data-case-compare-toggle="payment-admin"]')
+    e2e_page.click('[data-case-compare-copy]')
+    e2e_page.locator('[data-case-compare-status]', has_text="已复制双案例横向对比简报 Markdown").wait_for(timeout=5000)
+    e2e_page.emulate_media(media="print")
+    cases_print_disp = e2e_page.evaluate("() => { const el = document.querySelector('[data-cases-print]'); return el ? getComputedStyle(el).display : 'missing'; }")
+    e2e_page.emulate_media(media="screen")
+    if cases_print_disp != "none":
+        failures.append(f"e2e: /cases print button did not hide under @media print (disp={cases_print_disp})")
+    e2e_page.click('[data-case-compare-clear]')
     e2e_page.click('[data-case-detail="payment-admin"]')
     e2e_page.locator('[data-case-dialog]', has_text="标准交付清单").wait_for(timeout=5000)
     e2e_page.click('[data-case-to-brief="payment-admin"]')
@@ -1241,6 +1274,10 @@ with sync_playwright() as p:
     anom_txt = e2e_page.locator('[data-admin-anomaly-banner]').text_content() or ""
     if anom_st != "healthy" or "经营健康" not in anom_txt:
         failures.append(f"e2e: admin anomaly banner unexpected: status={anom_st} text={anom_txt}")
+    rec_grade = e2e_page.locator('[data-admin-reconciliation-scorecard]').get_attribute("data-reconciliation-grade")
+    rec_txt = e2e_page.locator('[data-admin-reconciliation-scorecard]').text_content() or ""
+    if not rec_grade or "资金对账健康评分卡" not in rec_txt or "应收待付" not in rec_txt:
+        failures.append(f"e2e: admin reconciliation scorecard missing (grade={rec_grade}): {rec_txt}")
     ag_cnt = e2e_page.locator('[data-admin-aging-buckets] [data-aging-bucket]').count()
     wk_cnt = e2e_page.locator('[data-admin-weekly-trend] [data-weekly-bucket]').count()
     u1h_txt = e2e_page.locator('[data-aging-bucket="under_1h"]').text_content() or ""

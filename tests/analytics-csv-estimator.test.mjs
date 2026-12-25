@@ -80,6 +80,7 @@ import {
   computeFilteredShareSummary,
   computeOrderAgingBucketsAndWeeklyTrend,
   computeOrderDaypartCadence,
+  computeOrderReconciliationSummary,
   computePaymentChannelSplit,
   computePeriodComparison,
   computeProjectTypeBreakdown,
@@ -89,6 +90,11 @@ import {
   evaluateAdminOrderAnomalies,
   sanitizeCsvCell,
 } from '../shared/order-analytics.js'
+import {
+  MAX_CASE_BRIEF_BYTES,
+  buildCaseSpecMarkdown,
+  buildComparisonBriefMarkdown,
+} from '../shared/case-brief.js'
 import {
   DEFAULT_DELIVERY_TIMELINE_TIER_ID,
   DELIVERY_TIMELINE_TIERS,
@@ -2027,5 +2033,133 @@ describe('case-study & admin order filter helpers', () => {
     assert.equal(resolveDeliveryTimelineTierForProjectType('AI 应用'), 'ai-agent')
     assert.equal(resolveDeliveryTimelineTierForProjectType('管理系统'), 'admin-ops')
     assert.equal(resolveDeliveryTimelineTierForProjectType('其他'), DEFAULT_DELIVERY_TIMELINE_TIER_ID)
+  })
+
+  it('computes PII-free integer-cent order reconciliation scorecard with exact conservation, grading, and digest/snapshot wiring', () => {
+    const refNow = Date.parse('2026-12-25T16:00:00.000Z')
+    const empty = computeOrderReconciliationSummary([], refNow)
+    assert.equal(empty.status, 'idle')
+    assert.equal(empty.grade, 'A')
+    assert.equal(empty.healthScore, 100)
+    assert.equal(empty.grossBookedCents, 0)
+    assert.equal(empty.collectionRatePct, 0)
+
+    const orders = [
+      {
+        out_trade_no: 'SM_REC_01',
+        status: 'PAID',
+        amount: '30.50',
+        created_at: '2026-12-25T10:00:00.000Z',
+        paid_at: '2026-12-25T10:05:00.000Z',
+        buyer: { name: '保密客户A', contact: 'vip-a@example.com', type: 'AI 应用' },
+      },
+      {
+        out_trade_no: 'SM_REC_02',
+        status: 'PARTIALLY_REFUNDED',
+        amount: '20.00',
+        refunded_amount: '5.50',
+        created_at: '2026-12-24T09:00:00.000Z',
+        paid_at: '2026-12-24T09:10:00.000Z',
+        buyer: { name: '保密客户B', contact: '13911112222', type: '管理系统' },
+      },
+      {
+        out_trade_no: 'SM_REC_03',
+        status: 'PENDING',
+        amount: '15.00',
+        created_at: '2026-12-23T08:00:00.000Z', // > 24h stuck
+        buyer: { name: '保密客户C', contact: '13811112222', type: '网站 / 官网' },
+      },
+      {
+        out_trade_no: 'SM_REC_04',
+        status: 'CLOSED',
+        amount: '10.00',
+        created_at: '2026-12-22T08:00:00.000Z',
+        buyer: { name: '保密客户D', contact: 'closed@example.com', type: '小程序' },
+      },
+    ]
+
+    const rec = computeOrderReconciliationSummary(orders, refNow)
+    assert.equal(rec.totalOrders, 4)
+    assert.equal(rec.grossBookedCents, 7550)
+    assert.equal(rec.netRealizedCents, 4500)
+    assert.equal(rec.refundedCents, 550)
+    assert.equal(rec.pendingReceivableCents, 1500)
+    assert.equal(rec.cancelledCents, 1000)
+    assert.equal(
+      rec.netRealizedCents + rec.refundedCents + rec.pendingReceivableCents + rec.cancelledCents,
+      rec.grossBookedCents,
+    )
+    assert.equal(rec.stuckPendingCount, 1)
+    assert.equal(rec.collectionRatePct, 59.6)
+    assert.equal(rec.refundRatePct, 10.9)
+    assert.equal(rec.cancellationRatePct, 25)
+    assert.equal(rec.healthScore, 64)
+    assert.equal(rec.grade, 'D')
+    assert.equal(rec.status, 'attention')
+    assert.ok(rec.remediationHints.length >= 2)
+
+    const digest = buildAdminExecutiveDigestMarkdown(orders, { nowMs: refNow })
+    assert.ok(digest.markdown.includes('## 3. 资金对账健康评分卡'))
+    assert.ok(digest.markdown.includes('64/100'))
+    const snap = buildAdminExecutiveSnapshotJson(orders, { nowMs: refNow })
+    const snapDoc = JSON.parse(snap.json)
+    assert.equal(snapDoc.reconciliationHealth.grossBookedCents, 7550)
+    assert.equal(snapDoc.reconciliationHealth.healthScore, 64)
+    const combined = JSON.stringify(rec) + digest.markdown + snap.json
+    for (const pii of ['SM_REC_01', '保密客户A', 'vip-a@example.com', '13911112222', 'closed@example.com']) {
+      assert.ok(!combined.includes(pii), `PII leaked: ${pii}`)
+    }
+  })
+
+  it('builds sanitized HTML/Markdown-escaped /cases spec sheet and 2-case comparison brief with UTF-8 clamping', () => {
+    const caseA = {
+      id: 'studio-site',
+      name: '咲梦官网 <script>x</script>',
+      kind: '品牌站点 | Web',
+      typicalCycle: '7 ~ 14 工作日',
+      summary: '高转化官网\u202E与在线定金闭环。',
+      highlights: ['多页面结构', '支付宝定金'],
+      architecture: ['React 19 懒加载'],
+      deliverables: ['完整源码', '部署文档'],
+      stack: ['React 19', 'TypeScript', 'Cloudflare Pages'],
+      briefPreset: { scale: '标准业务版', budget: '¥5,000 ~ ¥1万' },
+    }
+    const caseB = {
+      id: 'payment-admin',
+      name: '支付与订单后台',
+      kind: '支付模块',
+      typicalCycle: '2 ~ 4 周',
+      summary: '双通道收银台与运营后台。',
+      highlights: ['RSA2 验签', '自动补录'],
+      architecture: ['Web Crypto API'],
+      deliverables: ['前后端源码', '对账脚本'],
+      stack: ['Node.js', 'Cloudflare Pages', 'KV'],
+      briefPreset: { scale: '标准业务版', budget: '¥1万 ~ ¥3万' },
+    }
+
+    const spec = buildCaseSpecMarkdown(caseA)
+    assert.equal(spec.truncated, false)
+    assert.ok(spec.byteLength <= MAX_CASE_BRIEF_BYTES)
+    assert.ok(spec.markdown.includes('&lt;script&gt;x&lt;/script&gt;'))
+    assert.ok(!spec.markdown.includes('<script>'))
+    assert.ok(!spec.markdown.includes('\u202E'))
+    assert.ok(spec.markdown.includes('品牌站点 \\| Web'))
+    assert.ok(spec.markdown.includes('## 标准交付清单'))
+    assert.ok(spec.markdown.includes('React 19 · TypeScript · Cloudflare Pages'))
+
+    const cmp = buildComparisonBriefMarkdown(caseA, caseB)
+    assert.equal(cmp.truncated, false)
+    assert.deepEqual(cmp.sharedStack, ['Cloudflare Pages'])
+    assert.ok(cmp.markdown.includes('| 对比维度 |'))
+    assert.ok(cmp.markdown.includes('共同技术栈：Cloudflare Pages'))
+    assert.ok(!cmp.markdown.includes('<script>'))
+
+    const clamped = buildCaseSpecMarkdown(
+      { ...caseA, summary: '中文长描述🚀'.repeat(80) },
+      { maxBytes: 300 },
+    )
+    assert.equal(clamped.truncated, true)
+    assert.ok(clamped.byteLength <= 300)
+    assert.ok(!clamped.markdown.includes('\uFFFD'))
   })
 })

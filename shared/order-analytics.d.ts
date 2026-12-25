@@ -431,3 +431,42 @@ export declare function buildAdminExecutiveSnapshotJson(
   orders?: readonly unknown[],
   options?: AdminExecutiveSnapshotOptions,
 ): AdminExecutiveSnapshotResult
+
+export type ReconciliationHealthStatus = 'idle' | 'healthy' | 'watch' | 'attention'
+export type ReconciliationGrade = 'A' | 'B' | 'C' | 'D' | 'F'
+
+export interface OrderReconciliationSummaryOptions {
+  nowMs?: number
+  stalePendingHours?: number
+}
+
+export interface OrderReconciliationSummary {
+  totalOrders: number
+  grossBookedCents: number
+  netRealizedCents: number
+  pendingReceivableCents: number
+  refundedCents: number
+  cancelledCents: number
+  grossBookedAmount: string
+  netRealizedAmount: string
+  pendingReceivableAmount: string
+  refundedAmount: string
+  cancelledAmount: string
+  paidCount: number
+  pendingCount: number
+  stuckPendingCount: number
+  refundedCount: number
+  cancelledCount: number
+  collectionRatePct: number
+  refundRatePct: number
+  cancellationRatePct: number
+  healthScore: number
+  grade: ReconciliationGrade
+  status: ReconciliationHealthStatus
+  remediationHints: string[]
+}
+
+export declare function computeOrderReconciliationSummary(
+  orders?: readonly unknown[],
+  nowMsOrOptions?: number | OrderReconciliationSummaryOptions,
+): OrderReconciliationSummary

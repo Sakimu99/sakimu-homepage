@@ -1,14 +1,17 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router'
 import {
   ArrowRight,
   ArrowUpRight,
+  Check,
   CheckCircle2,
+  Copy,
   Cpu,
   Eye,
   Flower2,
   Layers,
   PackageCheck,
+  Printer,
   RotateCcw,
   Search,
 } from 'lucide-react'
@@ -31,6 +34,32 @@ import {
   toggleCaseCompare,
 } from '../../shared/case-compare.js'
 import { extractCaseKinds, filterCases, MAX_FILTER_QUERY_CHARS } from '../../shared/filters.js'
+import { buildCaseSpecMarkdown, buildComparisonBriefMarkdown } from '@/utils/case-brief'
+
+async function copyCaseTextSafe(text: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      await navigator.clipboard.writeText(text)
+      return true
+    }
+  } catch {
+    /* 降级到 textarea 复制 */
+  }
+  try {
+    const el = document.createElement('textarea')
+    el.value = text
+    el.setAttribute('readonly', '')
+    el.style.position = 'fixed'
+    el.style.opacity = '0'
+    document.body.appendChild(el)
+    el.select()
+    const ok = document.execCommand('copy')
+    el.remove()
+    return ok
+  } catch {
+    return false
+  }
+}
 
 const CASE_KINDS = extractCaseKinds(CASES)
 const CASE_TECH_FACETS = extractCaseTechFacets(CASES)
@@ -48,6 +77,17 @@ export default function Cases() {
   const [activeCase, setActiveCase] = useState<CaseItem | null>(null)
   const [compareIds, setCompareIds] = useState<string[]>([])
   const [compareNotice, setCompareNotice] = useState('')
+  const [copiedSpecId, setCopiedSpecId] = useState('')
+  const [copiedCompareBrief, setCopiedCompareBrief] = useState(false)
+  const specTimerRef = useRef<number | undefined>(undefined)
+  const compareBriefTimerRef = useRef<number | undefined>(undefined)
+
+  useEffect(() => {
+    return () => {
+      if (specTimerRef.current !== undefined) window.clearTimeout(specTimerRef.current)
+      if (compareBriefTimerRef.current !== undefined) window.clearTimeout(compareBriefTimerRef.current)
+    }
+  }, [])
 
   const filteredCases = useMemo(
     () => filterCasesByTechStack(filterCases(CASES, { kind: selectedKind, query }), selectedTech),
@@ -91,6 +131,45 @@ export default function Cases() {
     setCompareNotice('已清空案例对比列表')
   }
 
+  async function handleCopyCaseSpec(item: CaseItem) {
+    const { markdown } = buildCaseSpecMarkdown(item)
+    const ok = await copyCaseTextSafe(markdown)
+    if (!ok) {
+      setCompareNotice('剪贴板不可用，请手动复制或使用打印简报功能')
+      return
+    }
+    setCopiedSpecId(item.id)
+    setCompareNotice(`已复制「${item.name}」交付规格书 Markdown`)
+    if (specTimerRef.current !== undefined) window.clearTimeout(specTimerRef.current)
+    specTimerRef.current = window.setTimeout(() => {
+      setCopiedSpecId('')
+      specTimerRef.current = undefined
+    }, 2200)
+  }
+
+  async function handleCopyCompareBrief() {
+    if (compareMatrix.cases.length < 2) return
+    const { markdown } = buildComparisonBriefMarkdown(compareMatrix.cases[0], compareMatrix.cases[1])
+    const ok = await copyCaseTextSafe(markdown)
+    if (!ok) {
+      setCompareNotice('剪贴板不可用，请手动复制或使用打印简报功能')
+      return
+    }
+    setCopiedCompareBrief(true)
+    setCompareNotice('已复制双案例横向对比简报 Markdown')
+    if (compareBriefTimerRef.current !== undefined) window.clearTimeout(compareBriefTimerRef.current)
+    compareBriefTimerRef.current = window.setTimeout(() => {
+      setCopiedCompareBrief(false)
+      compareBriefTimerRef.current = undefined
+    }, 2200)
+  }
+
+  function handlePrintCases() {
+    if (typeof window !== 'undefined' && typeof window.print === 'function') {
+      window.print()
+    }
+  }
+
   return (
     <PageShell>
       <section className="relative overflow-hidden pt-32 pb-12 sm:pt-40">
@@ -120,7 +199,7 @@ export default function Cases() {
       <section className="pb-8" aria-label="案例筛选与列表">
         <div className="mx-auto max-w-6xl px-4">
           {/* 分类胶囊 + 关键词检索 + 技术栈标签快捷筛选 */}
-          <div className="mb-6 space-y-3 rounded-3xl border border-pink-100 bg-white p-4 shadow-sm sm:p-5">
+          <div className="no-print mb-6 space-y-3 rounded-3xl border border-pink-100 bg-white p-4 shadow-sm sm:p-5">
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <div className="flex flex-wrap items-center gap-2" role="group" aria-label="按业务类别筛选案例">
                 <button
@@ -187,6 +266,15 @@ export default function Cases() {
                     重置
                   </button>
                 )}
+                <button
+                  type="button"
+                  data-cases-print
+                  onClick={handlePrintCases}
+                  className="no-print inline-flex items-center gap-1 rounded-2xl border border-[#e8dff0] bg-white px-3 py-2 text-xs font-semibold text-[#6b6e9e] transition-colors hover:border-[#8b5fbf] hover:text-[#8b5fbf]"
+                >
+                  <Printer className="h-3.5 w-3.5" aria-hidden="true" />
+                  打印案例简报
+                </button>
               </div>
             </div>
 
@@ -288,7 +376,7 @@ export default function Cases() {
                     ))}
                   </div>
 
-                  <div className="mt-auto flex flex-wrap items-center justify-between gap-2 pt-5">
+                  <div className="no-print mt-auto flex flex-wrap items-center justify-between gap-2 pt-5">
                     <div className="flex flex-wrap items-center gap-2">
                       <button
                         type="button"
@@ -298,6 +386,19 @@ export default function Cases() {
                       >
                         <Eye className="h-3.5 w-3.5" aria-hidden="true" />
                         查看详情
+                      </button>
+                      <button
+                        type="button"
+                        data-case-copy-spec={item.id}
+                        onClick={() => void handleCopyCaseSpec(item)}
+                        className="inline-flex items-center gap-1.5 rounded-full border border-[#e8dff0] bg-white px-3 py-1.5 text-xs font-bold text-[#6b6e9e] transition-colors hover:border-[#8b5fbf] hover:text-[#8b5fbf]"
+                      >
+                        {copiedSpecId === item.id ? (
+                          <Check className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
+                        ) : (
+                          <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                        )}
+                        {copiedSpecId === item.id ? '已复制规格书' : '复制案例规格书'}
                       </button>
                       <button
                         type="button"
@@ -369,7 +470,31 @@ export default function Cases() {
                   </p>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="no-print flex flex-wrap items-center gap-2">
+                  {compareMatrix.ready && (
+                    <button
+                      type="button"
+                      data-case-compare-copy
+                      onClick={() => void handleCopyCompareBrief()}
+                      className="inline-flex items-center gap-1 rounded-full border border-purple-200 bg-white px-3.5 py-2 text-xs font-semibold text-[#8b5fbf] transition-colors hover:border-[#8b5fbf] hover:bg-purple-50"
+                    >
+                      {copiedCompareBrief ? (
+                        <Check className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
+                      ) : (
+                        <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                      )}
+                      {copiedCompareBrief ? '已复制简报' : '复制对比简报 (.md)'}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    data-case-compare-print
+                    onClick={handlePrintCases}
+                    className="no-print inline-flex items-center gap-1 rounded-full border border-[#e8dff0] px-3.5 py-2 text-xs font-semibold text-[#6b6e9e] transition-colors hover:border-[#8b5fbf] hover:text-[#8b5fbf]"
+                  >
+                    <Printer className="h-3.5 w-3.5" aria-hidden="true" />
+                    打印案例简报
+                  </button>
                   <button
                     type="button"
                     data-case-compare-clear

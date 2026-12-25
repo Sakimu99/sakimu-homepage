@@ -603,6 +603,10 @@ export function buildAdminExecutiveDigestMarkdown(orders = [], options = {}) {
 
   const net = computeRefundAndNetMetrics(list)
   const funnel = computeConversionLatencyAndTierFunnel(list)
+  const reconciliation = computeOrderReconciliationSummary(list, {
+    nowMs: refNow,
+    stalePendingHours: staleHours,
+  })
 
   let pendingCount = 0
   let stalePendingCount = 0
@@ -664,6 +668,20 @@ export function buildAdminExecutiveDigestMarkdown(orders = [], options = {}) {
     lines.push('')
   }
 
+  lines.push(
+    '## 3. 资金对账健康评分卡',
+    '',
+    '| 指标 | 数值 |',
+    '| --- | --- |',
+    `| 对账健康分 / 等级 / 状态 | ${reconciliation.healthScore}/100（${reconciliation.grade} · ${reconciliation.status}） |`,
+    `| 下单总额（含待付与取消） | ¥${reconciliation.grossBookedAmount} CNY |`,
+    `| 净实收 / 应收待付 | ¥${reconciliation.netRealizedAmount} / ¥${reconciliation.pendingReceivableAmount} CNY |`,
+    `| 累计退款 / 已关闭取消 | ¥${reconciliation.refundedAmount} / ¥${reconciliation.cancelledAmount} CNY |`,
+    `| 净回款率 / 退款率 / 取消率 | ${reconciliation.collectionRatePct.toFixed(1)}% / ${reconciliation.refundRatePct.toFixed(1)}% / ${reconciliation.cancellationRatePct.toFixed(1)}% |`,
+    `| 超 ${staleHours}h 待付卡单 | ${reconciliation.stuckPendingCount} 笔 |`,
+    '',
+  )
+
   const clamped = clampUtf8CodePoints(`${lines.join('\n')}\n`, maxBytes)
   return {
     markdown: clamped.text,
@@ -722,6 +740,10 @@ export function evaluateAdminOrderAnomalies(orders = [], options = {}) {
 
   const net = computeRefundAndNetMetrics(list)
   const funnel = computeConversionLatencyAndTierFunnel(list)
+  const reconciliation = computeOrderReconciliationSummary(list, {
+    nowMs: refNow,
+    stalePendingHours: staleHours,
+  })
   const totalOrders = list.length
   const conversionRatePct = totalOrders > 0 ? Number(((net.paidOriginCount / totalOrders) * 100).toFixed(1)) : 0
 
@@ -1459,6 +1481,10 @@ export function buildAdminExecutiveSnapshotJson(orders = [], options = {}) {
   const channelSplit = computePaymentChannelSplit(list)
   const customerCohorts = computeCustomerFrequencyCohorts(list)
   const daypartCadence = computeOrderDaypartCadence(list)
+  const reconciliationHealth = computeOrderReconciliationSummary(list, {
+    nowMs: refNow,
+    stalePendingHours: staleHours,
+  })
 
   const totalOrders = list.length
   const conversionRatePct = totalOrders > 0 ? Number(((netMetrics.paidOriginCount / totalOrders) * 100).toFixed(1)) : 0
@@ -1500,6 +1526,7 @@ export function buildAdminExecutiveSnapshotJson(orders = [], options = {}) {
     channelSplit,
     customerCohorts,
     daypartCadence,
+    reconciliationHealth,
   }
 
   let json = `${JSON.stringify(payload, null, 2)}\n`
@@ -1538,5 +1565,172 @@ export function buildAdminExecutiveSnapshotJson(orders = [], options = {}) {
     paidOriginCount: netMetrics.paidOriginCount,
     netPaidAmount: netMetrics.netPaidAmount,
     anomalyStatus: anomaliesReport.status,
+  }
+}
+
+function reconciliationScoreToGrade(score) {
+  if (score >= 90) return 'A'
+  if (score >= 80) return 'B'
+  if (score >= 70) return 'C'
+  if (score >= 60) return 'D'
+  return 'F'
+}
+
+/**
+ * 零 PII 资金对账健康评分卡（严格整数分、绝不回显任何客户姓名/手机号/邮箱/IP/备注/订单号）：
+ * 精确守恒 grossBookedCents = netRealizedCents + refundedCents + pendingReceivableCents + cancelledCents。
+ */
+export function computeOrderReconciliationSummary(orders = [], nowMsOrOptions = Date.now()) {
+  const list = Array.isArray(orders) ? orders.filter((o) => o && typeof o === 'object') : []
+  const isOpts = nowMsOrOptions !== null && typeof nowMsOrOptions === 'object'
+  const rawNow = isOpts ? nowMsOrOptions.nowMs : nowMsOrOptions
+  const refNow = typeof rawNow === 'number' && Number.isFinite(rawNow) ? rawNow : Date.now()
+  const rawStaleHours = isOpts ? nowMsOrOptions.stalePendingHours : DEFAULT_STALE_PENDING_HOURS
+  const staleHours =
+    typeof rawStaleHours === 'number' && Number.isFinite(rawStaleHours) && rawStaleHours > 0
+      ? rawStaleHours
+      : DEFAULT_STALE_PENDING_HOURS
+
+  if (list.length === 0) {
+    return {
+      totalOrders: 0,
+      grossBookedCents: 0,
+      netRealizedCents: 0,
+      pendingReceivableCents: 0,
+      refundedCents: 0,
+      cancelledCents: 0,
+      grossBookedAmount: '0.00',
+      netRealizedAmount: '0.00',
+      pendingReceivableAmount: '0.00',
+      refundedAmount: '0.00',
+      cancelledAmount: '0.00',
+      paidCount: 0,
+      pendingCount: 0,
+      stuckPendingCount: 0,
+      refundedCount: 0,
+      cancelledCount: 0,
+      collectionRatePct: 0,
+      refundRatePct: 0,
+      cancellationRatePct: 0,
+      healthScore: 100,
+      grade: 'A',
+      status: 'idle',
+      remediationHints: ['当前筛选窗口暂无订单，产生首笔订单后将自动核算对账健康分。'],
+    }
+  }
+
+  let grossBookedCents = 0
+  let netRealizedCents = 0
+  let pendingReceivableCents = 0
+  let refundedCents = 0
+  let cancelledCents = 0
+  let paidCount = 0
+  let pendingCount = 0
+  let stuckPendingCount = 0
+  let refundedCount = 0
+  let cancelledCount = 0
+  const staleThresholdMs = staleHours * MS_PER_HOUR
+
+  for (const order of list) {
+    const amountCents = toSafeAmountCents(order.amount)
+    grossBookedCents += amountCents
+
+    if (PAID_GROSS_STATUSES.has(order.status)) {
+      const refCents = rawRefundedCentsOf(order, amountCents)
+      paidCount += 1
+      refundedCents += refCents
+      netRealizedCents += Math.max(0, amountCents - refCents)
+      if (refCents > 0 || order.status === 'REFUNDED' || order.status === 'PARTIALLY_REFUNDED') {
+        refundedCount += 1
+      }
+    } else if (order.status === 'PENDING') {
+      pendingCount += 1
+      pendingReceivableCents += amountCents
+      if (typeof order.created_at === 'string' && order.created_at) {
+        const createdMs = Date.parse(order.created_at)
+        if (Number.isFinite(createdMs) && refNow - createdMs >= staleThresholdMs) {
+          stuckPendingCount += 1
+        }
+      }
+    } else if (order.status === 'CLOSED' || order.status === 'CANCELLED') {
+      cancelledCount += 1
+      cancelledCents += amountCents
+    }
+  }
+
+  const totalOrders = list.length
+  const grossPaidCents = netRealizedCents + refundedCents
+  const collectionRatePct =
+    grossBookedCents > 0 ? Number(((netRealizedCents / grossBookedCents) * 100).toFixed(1)) : 0
+  const refundRatePct =
+    grossPaidCents > 0 ? Number(((refundedCents / grossPaidCents) * 100).toFixed(1)) : 0
+  const cancellationRatePct =
+    totalOrders > 0 ? Number(((cancelledCount / totalOrders) * 100).toFixed(1)) : 0
+
+  let score = 100
+  const remediationHints = []
+
+  if (stuckPendingCount >= 3) {
+    score -= 20
+    remediationHints.push(`存在 ${stuckPendingCount} 笔超 ${staleHours}h 待付卡单，建议批量跟进或关闭过期单。`)
+  } else if (stuckPendingCount >= 1) {
+    score -= 10
+    remediationHints.push(`有 ${stuckPendingCount} 笔待支付订单已超 ${staleHours}h，建议发送礼貌跟进文案。`)
+  }
+
+  if (refundRatePct >= 20) {
+    score -= 25
+    remediationHints.push(`退款金额占比达 ${refundRatePct.toFixed(1)}%，建议复核需求对齐与交付里程碑。`)
+  } else if (refundRatePct >= 10) {
+    score -= 12
+    remediationHints.push(`退款金额占比为 ${refundRatePct.toFixed(1)}%，建议关注近期退款原因趋势。`)
+  }
+
+  if (cancellationRatePct >= 40 && totalOrders >= 3) {
+    score -= 15
+    remediationHints.push(`订单取消/关闭率达 ${cancellationRatePct.toFixed(1)}%，建议检查收银台拉起体验。`)
+  } else if (cancellationRatePct >= 25 && totalOrders >= 3) {
+    score -= 8
+    remediationHints.push(`订单取消/关闭率为 ${cancellationRatePct.toFixed(1)}%，可优化定金页说明降低放弃率。`)
+  }
+
+  if (grossBookedCents > 0 && collectionRatePct < 50 && totalOrders >= 2) {
+    score -= 15
+    remediationHints.push(`实收净回款率仅 ${collectionRatePct.toFixed(1)}%，建议优先推进待支付应收闭环。`)
+  } else if (grossBookedCents > 0 && collectionRatePct < 75 && totalOrders >= 2) {
+    score -= 6
+  }
+
+  const healthScore = Math.max(0, Math.min(100, score))
+  const grade = reconciliationScoreToGrade(healthScore)
+  const status = healthScore >= 85 ? 'healthy' : healthScore >= 65 ? 'watch' : 'attention'
+  if (remediationHints.length === 0) {
+    remediationHints.push('资金对账健康：实收回款率、退款占比与待付积压均处于良好区间。')
+  }
+
+  return {
+    totalOrders,
+    grossBookedCents,
+    netRealizedCents,
+    pendingReceivableCents,
+    refundedCents,
+    cancelledCents,
+    grossBookedAmount: (grossBookedCents / 100).toFixed(2),
+    netRealizedAmount: (netRealizedCents / 100).toFixed(2),
+    pendingReceivableAmount: (pendingReceivableCents / 100).toFixed(2),
+    refundedAmount: (refundedCents / 100).toFixed(2),
+    cancelledAmount: (cancelledCents / 100).toFixed(2),
+    paidCount,
+    pendingCount,
+    stuckPendingCount,
+    refundedCount,
+    cancelledCount,
+    collectionRatePct,
+    refundRatePct,
+    cancellationRatePct,
+    healthScore,
+    grade,
+    status,
+    remediationHints,
   }
 }
