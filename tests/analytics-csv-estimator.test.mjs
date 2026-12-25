@@ -78,6 +78,7 @@ import {
   computeConversionLatencyAndTierFunnel,
   computeCustomerFrequencyCohorts,
   computeFilteredShareSummary,
+  computeLifecycleBottleneckReport,
   computeOrderAgingBucketsAndWeeklyTrend,
   computeOrderDaypartCadence,
   computeOrderReconciliationSummary,
@@ -95,6 +96,11 @@ import {
   buildCaseSpecMarkdown,
   buildComparisonBriefMarkdown,
 } from '../shared/case-brief.js'
+import {
+  MAX_SERVICE_QUOTE_BYTES,
+  buildServiceComparisonQuoteMarkdown,
+  computeServicePackageDiff,
+} from '../shared/service-quote.js'
 import {
   DEFAULT_DELIVERY_TIMELINE_TIER_ID,
   DELIVERY_TIMELINE_TIERS,
@@ -2156,6 +2162,183 @@ describe('case-study & admin order filter helpers', () => {
 
     const clamped = buildCaseSpecMarkdown(
       { ...caseA, summary: '中文长描述🚀'.repeat(80) },
+      { maxBytes: 300 },
+    )
+    assert.equal(clamped.truncated, true)
+    assert.ok(clamped.byteLength <= 300)
+    assert.ok(!clamped.markdown.includes('\uFFFD'))
+  })
+
+  it('computes PII-free integer-cent lifecycle bottleneck report with exact conservation and digest/snapshot wiring', () => {
+    const refNow = Date.parse('2026-12-25T16:00:00.000Z')
+
+    // 1. Empty / null safety -> idle
+    const empty = computeLifecycleBottleneckReport([], refNow)
+    assert.equal(empty.status, 'idle')
+    assert.equal(empty.dominantLeakageStage, 'none')
+    assert.equal(empty.grossBookedCents, 0)
+    assert.equal(empty.netRetentionPct, 0)
+    assert.deepEqual(computeLifecycleBottleneckReport(null, refNow), empty)
+
+    // 2. All PAID -> healthy (100% retention)
+    const healthy = computeLifecycleBottleneckReport(
+      [
+        {
+          out_trade_no: 'SM_BN_H1',
+          status: 'PAID',
+          amount: '10.00',
+          created_at: '2026-12-25T10:00:00.000Z',
+          buyer: { type: 'AI 应用', name: '健康客户', contact: 'h@example.com' },
+        },
+      ],
+      refNow,
+    )
+    assert.equal(healthy.status, 'healthy')
+    assert.equal(healthy.dominantLeakageStage, 'none')
+    assert.equal(healthy.netRetentionPct, 100)
+
+    // 3. Mixed leaking orders -> exact conservation globally & per-package
+    const orders = [
+      {
+        out_trade_no: 'SM_BN_01',
+        status: 'PAID',
+        amount: '30.50',
+        created_at: '2026-12-25T10:00:00.000Z',
+        buyer: { name: '隐秘甲', contact: 'sec-a@example.com', type: 'AI 应用' },
+      },
+      {
+        out_trade_no: 'SM_BN_02',
+        status: 'PARTIALLY_REFUNDED',
+        amount: '40.00',
+        refunded_amount: '25.50',
+        created_at: '2026-12-24T10:00:00.000Z',
+        buyer: { name: '隐秘乙', contact: '13922223333', type: 'AI 应用' },
+      },
+      {
+        out_trade_no: 'SM_BN_03',
+        status: 'PENDING',
+        amount: '15.00',
+        created_at: '2026-12-23T08:00:00.000Z', // > 24h stale
+        buyer: { name: '隐秘丙', contact: '13822223333', type: '管理系统' },
+      },
+      {
+        out_trade_no: 'SM_BN_04',
+        status: 'CLOSED',
+        amount: '20.00',
+        created_at: '2026-12-22T08:00:00.000Z',
+        buyer: { name: '隐秘丁', contact: 'drop@example.com', type: '小程序' },
+      },
+    ]
+
+    const rep = computeLifecycleBottleneckReport(orders, refNow)
+    assert.equal(rep.totalOrders, 4)
+    assert.equal(rep.grossBookedCents, 10550)
+    assert.equal(rep.netRealizedCents, 4500) // 3050 + (4000 - 2550)
+    assert.equal(rep.pendingInFlightCents, 1500)
+    assert.equal(rep.stalePendingCount, 1)
+    assert.equal(rep.stalePendingCents, 1500)
+    assert.equal(rep.prePaymentDropoffCents, 2000)
+    assert.equal(rep.postPaymentRefundCents, 2550)
+    assert.equal(
+      rep.netRealizedCents +
+        rep.pendingInFlightCents +
+        rep.prePaymentDropoffCents +
+        rep.postPaymentRefundCents,
+      rep.grossBookedCents,
+    )
+    assert.equal(rep.netRetentionPct, 42.7)
+    assert.equal(rep.dominantLeakageStage, 'post_payment_refund')
+    assert.equal(rep.status, 'leaking')
+    assert.equal(rep.packageBreakdown.length, 3)
+
+    // Strict per-package integer-cent conservation
+    for (const pkg of rep.packageBreakdown) {
+      assert.equal(
+        pkg.netRealizedCents +
+          pkg.pendingInFlightCents +
+          pkg.prePaymentDropoffCents +
+          pkg.postPaymentRefundCents,
+        pkg.grossBookedCents,
+      )
+    }
+
+    // Dominant stage checks for pre_payment_dropoff & pending_stall
+    const preDrop = computeLifecycleBottleneckReport(
+      [{ status: 'CLOSED', amount: '20.00', buyer: { type: '网站 / 官网' } }],
+      refNow,
+    )
+    assert.equal(preDrop.dominantLeakageStage, 'pre_payment_dropoff')
+    assert.equal(preDrop.status, 'leaking')
+
+    const pendingStall = computeLifecycleBottleneckReport(
+      [
+        {
+          status: 'PENDING',
+          amount: '25.00',
+          created_at: '2026-12-23T00:00:00.000Z',
+          buyer: { type: '管理系统' },
+        },
+      ],
+      refNow,
+    )
+    assert.equal(pendingStall.dominantLeakageStage, 'pending_stall')
+    assert.equal(pendingStall.status, 'leaking')
+
+    // Wired into Digest Markdown & Snapshot JSON with zero PII leaks
+    const digest = buildAdminExecutiveDigestMarkdown(orders, { nowMs: refNow })
+    assert.ok(digest.markdown.includes('## 4. 生命周期漏损与瓶颈诊断'))
+    assert.ok(digest.markdown.includes('付后退款漏损'))
+    const snap = buildAdminExecutiveSnapshotJson(orders, { nowMs: refNow })
+    const snapDoc = JSON.parse(snap.json)
+    assert.equal(snapDoc.lifecycleBottleneck.grossBookedCents, 10550)
+    assert.equal(snapDoc.lifecycleBottleneck.dominantLeakageStage, 'post_payment_refund')
+
+    const combined = JSON.stringify(rep) + digest.markdown + snap.json
+    for (const pii of ['SM_BN_01', '隐秘甲', 'sec-a@example.com', '13922223333', 'drop@example.com']) {
+      assert.ok(!combined.includes(pii), `PII leaked into lifecycle bottleneck output: ${pii}`)
+    }
+  })
+
+  it('computes exact integer /services 2-package diff and sanitized Markdown quote brief with UTF-8 clamping', () => {
+    const diff = computeServicePackageDiff('web-fullstack', 'admin-ops')
+    assert.equal(diff.minPriceDeltaYuan, 8500) // 13500 - 5000
+    assert.equal(diff.maxPriceDeltaYuan, 19500) // 31500 - 12000
+    assert.equal(diff.minPriceDeltaLabel, '+¥8,500')
+    assert.equal(diff.maxPriceDeltaLabel, '+¥19,500')
+    assert.equal(diff.typicalDaysDelta, 12) // 22 - 10
+    assert.equal(diff.typicalDaysDeltaLabel, '+12 工作日')
+    assert.equal(diff.isSameTier, false)
+
+    const reverse = computeServicePackageDiff('admin-ops', 'web-fullstack')
+    assert.equal(reverse.minPriceDeltaYuan, -8500)
+    assert.equal(reverse.minPriceDeltaLabel, '-¥8,500')
+    assert.equal(reverse.typicalDaysDelta, -12)
+
+    const same = computeServicePackageDiff('miniapp', 'miniapp')
+    assert.equal(same.isSameTier, true)
+    assert.equal(same.minPriceDeltaLabel, '¥0（持平）')
+    assert.equal(same.typicalDaysDeltaLabel, '0 工作日（持平）')
+
+    const quote = buildServiceComparisonQuoteMarkdown(
+      {
+        id: 'web-fullstack',
+        name: '官网 <script>alert(1)</script>',
+        audience: '品牌展示 | 获客\u202E',
+      },
+      'ai-agent',
+    )
+    assert.equal(quote.truncated, false)
+    assert.ok(quote.byteLength <= MAX_SERVICE_QUOTE_BYTES)
+    assert.ok(quote.markdown.includes('&lt;script&gt;alert(1)&lt;/script&gt;'))
+    assert.ok(!quote.markdown.includes('<script>'))
+    assert.ok(!quote.markdown.includes('\u202E'))
+    assert.ok(quote.markdown.includes('品牌展示 \\| 获客'))
+    assert.ok(quote.markdown.includes('+¥6,500'))
+    assert.ok(quote.markdown.includes('+8 工作日'))
+
+    const clamped = buildServiceComparisonQuoteMarkdown(
+      { id: 'web-fullstack', deliverables: '交付模块🚀'.repeat(100) },
+      'admin-ops',
       { maxBytes: 300 },
     )
     assert.equal(clamped.truncated, true)

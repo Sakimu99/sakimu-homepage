@@ -607,6 +607,10 @@ export function buildAdminExecutiveDigestMarkdown(orders = [], options = {}) {
     nowMs: refNow,
     stalePendingHours: staleHours,
   })
+  const bottleneck = computeLifecycleBottleneckReport(list, {
+    nowMs: refNow,
+    stalePendingHours: staleHours,
+  })
 
   let pendingCount = 0
   let stalePendingCount = 0
@@ -680,7 +684,23 @@ export function buildAdminExecutiveDigestMarkdown(orders = [], options = {}) {
     `| 净回款率 / 退款率 / 取消率 | ${reconciliation.collectionRatePct.toFixed(1)}% / ${reconciliation.refundRatePct.toFixed(1)}% / ${reconciliation.cancellationRatePct.toFixed(1)}% |`,
     `| 超 ${staleHours}h 待付卡单 | ${reconciliation.stuckPendingCount} 笔 |`,
     '',
+    '## 4. 生命周期漏损与瓶颈诊断',
+    '',
+    '| 指标 | 数值 |',
+    '| --- | --- |',
+    `| 诊断状态 / 主导漏损阶段 | ${bottleneck.status} · ${bottleneck.dominantLeakageLabel} |`,
+    `| 资金净留存率 | ${bottleneck.netRetentionPct.toFixed(1)}%（净实收 ¥${bottleneck.netRealizedAmount} / 下单总额 ¥${bottleneck.grossBookedAmount} CNY） |`,
+    `| 在途待付 / 付前关闭 / 付后退款 | ¥${bottleneck.pendingInFlightAmount} / ¥${bottleneck.prePaymentDropoffAmount} / ¥${bottleneck.postPaymentRefundAmount} CNY |`,
+    `| 超 ${staleHours}h 待付卡单滞留 | ${bottleneck.stalePendingCount} 笔（¥${bottleneck.stalePendingAmount} CNY） |`,
+    '',
   )
+
+  if (bottleneck.recommendations.length > 0) {
+    for (const rec of bottleneck.recommendations) {
+      lines.push(`- 诊断建议：${sanitizeDigestInline(rec, 160)}`)
+    }
+    lines.push('')
+  }
 
   const clamped = clampUtf8CodePoints(`${lines.join('\n')}\n`, maxBytes)
   return {
@@ -740,10 +760,6 @@ export function evaluateAdminOrderAnomalies(orders = [], options = {}) {
 
   const net = computeRefundAndNetMetrics(list)
   const funnel = computeConversionLatencyAndTierFunnel(list)
-  const reconciliation = computeOrderReconciliationSummary(list, {
-    nowMs: refNow,
-    stalePendingHours: staleHours,
-  })
   const totalOrders = list.length
   const conversionRatePct = totalOrders > 0 ? Number(((net.paidOriginCount / totalOrders) * 100).toFixed(1)) : 0
 
@@ -1485,6 +1501,10 @@ export function buildAdminExecutiveSnapshotJson(orders = [], options = {}) {
     nowMs: refNow,
     stalePendingHours: staleHours,
   })
+  const lifecycleBottleneck = computeLifecycleBottleneckReport(list, {
+    nowMs: refNow,
+    stalePendingHours: staleHours,
+  })
 
   const totalOrders = list.length
   const conversionRatePct = totalOrders > 0 ? Number(((netMetrics.paidOriginCount / totalOrders) * 100).toFixed(1)) : 0
@@ -1527,6 +1547,7 @@ export function buildAdminExecutiveSnapshotJson(orders = [], options = {}) {
     customerCohorts,
     daypartCadence,
     reconciliationHealth,
+    lifecycleBottleneck,
   }
 
   let json = `${JSON.stringify(payload, null, 2)}\n`
@@ -1732,5 +1753,289 @@ export function computeOrderReconciliationSummary(orders = [], nowMsOrOptions = 
     grade,
     status,
     remediationHints,
+  }
+}
+
+const LEAKAGE_STAGE_LABELS = Object.freeze({
+  none: '无显著漏损',
+  pre_payment_dropoff: '付前关闭流失',
+  pending_stall: '待付超期滞留',
+  post_payment_refund: '付后退款漏损',
+})
+
+function pickDominantLeakageStage(preDropCents, stalePendingCents, postRefundCents) {
+  let stage = 'none'
+  let maxCents = 0
+  // 优先级：付后退款 > 付前关闭 > 待付超期滞留
+  if (postRefundCents > maxCents) {
+    maxCents = postRefundCents
+    stage = 'post_payment_refund'
+  }
+  if (preDropCents > maxCents) {
+    maxCents = preDropCents
+    stage = 'pre_payment_dropoff'
+  }
+  if (stalePendingCents > maxCents) {
+    maxCents = stalePendingCents
+    stage = 'pending_stall'
+  }
+  return stage
+}
+
+/**
+ * 零 PII 订单生命周期阶段漏损与瓶颈诊断（严格整数分、零浮点金额运算、绝不回显任何客户 PII）：
+ * 精确守恒：grossBookedCents = netRealizedCents + pendingInFlightCents + prePaymentDropoffCents + postPaymentRefundCents。
+ */
+export function computeLifecycleBottleneckReport(orders = [], nowMsOrOptions = Date.now()) {
+  const list = Array.isArray(orders) ? orders.filter((o) => o && typeof o === 'object') : []
+  const isOpts = nowMsOrOptions !== null && typeof nowMsOrOptions === 'object'
+  const rawNow = isOpts ? nowMsOrOptions.nowMs : nowMsOrOptions
+  const refNow = typeof rawNow === 'number' && Number.isFinite(rawNow) ? rawNow : Date.now()
+  const rawStaleHours = isOpts ? nowMsOrOptions.stalePendingHours : DEFAULT_STALE_PENDING_HOURS
+  const staleHours =
+    typeof rawStaleHours === 'number' && Number.isFinite(rawStaleHours) && rawStaleHours > 0
+      ? rawStaleHours
+      : DEFAULT_STALE_PENDING_HOURS
+
+  if (list.length === 0) {
+    return {
+      totalOrders: 0,
+      paidOriginCount: 0,
+      pendingCount: 0,
+      stalePendingCount: 0,
+      prePaymentDropoffCount: 0,
+      postPaymentRefundCount: 0,
+      grossBookedCents: 0,
+      netRealizedCents: 0,
+      pendingInFlightCents: 0,
+      stalePendingCents: 0,
+      prePaymentDropoffCents: 0,
+      postPaymentRefundCents: 0,
+      grossBookedAmount: '0.00',
+      netRealizedAmount: '0.00',
+      pendingInFlightAmount: '0.00',
+      stalePendingAmount: '0.00',
+      prePaymentDropoffAmount: '0.00',
+      postPaymentRefundAmount: '0.00',
+      netRetentionPct: 0,
+      pendingInFlightPct: 0,
+      prePaymentDropoffPct: 0,
+      postPaymentRefundPct: 0,
+      leakageSharePct: 0,
+      dominantLeakageStage: 'none',
+      dominantLeakageLabel: LEAKAGE_STAGE_LABELS.none,
+      status: 'idle',
+      packageBreakdown: [],
+      recommendations: ['当前筛选窗口暂无订单，产生订单后将自动诊断各阶段资金漏损与转化瓶颈。'],
+    }
+  }
+
+  let grossBookedCents = 0
+  let netRealizedCents = 0
+  let pendingInFlightCents = 0
+  let stalePendingCents = 0
+  let prePaymentDropoffCents = 0
+  let postPaymentRefundCents = 0
+
+  let paidOriginCount = 0
+  let pendingCount = 0
+  let stalePendingCount = 0
+  let prePaymentDropoffCount = 0
+  let postPaymentRefundCount = 0
+
+  const staleThresholdMs = staleHours * MS_PER_HOUR
+  const packageMap = new Map()
+
+  for (const order of list) {
+    const amountCents = toSafeAmountCents(order.amount)
+    grossBookedCents += amountCents
+
+    const pkgKey = sanitizeDigestInline(order?.buyer?.type || '未分类', 48) || '未分类'
+    let pkg = packageMap.get(pkgKey)
+    if (!pkg) {
+      pkg = {
+        packageType: pkgKey,
+        totalOrders: 0,
+        grossBookedCents: 0,
+        netRealizedCents: 0,
+        pendingInFlightCents: 0,
+        stalePendingCount: 0,
+        stalePendingCents: 0,
+        prePaymentDropoffCents: 0,
+        postPaymentRefundCents: 0,
+      }
+      packageMap.set(pkgKey, pkg)
+    }
+    pkg.totalOrders += 1
+    pkg.grossBookedCents += amountCents
+
+    if (PAID_GROSS_STATUSES.has(order.status)) {
+      const refCents = rawRefundedCentsOf(order, amountCents)
+      const netCents = Math.max(0, amountCents - refCents)
+      paidOriginCount += 1
+      netRealizedCents += netCents
+      postPaymentRefundCents += refCents
+      pkg.netRealizedCents += netCents
+      pkg.postPaymentRefundCents += refCents
+      if (refCents > 0 || order.status === 'REFUNDED' || order.status === 'PARTIALLY_REFUNDED') {
+        postPaymentRefundCount += 1
+      }
+    } else if (order.status === 'PENDING') {
+      pendingCount += 1
+      pendingInFlightCents += amountCents
+      pkg.pendingInFlightCents += amountCents
+      if (typeof order.created_at === 'string' && order.created_at) {
+        const createdMs = Date.parse(order.created_at)
+        if (Number.isFinite(createdMs) && refNow - createdMs >= staleThresholdMs) {
+          stalePendingCount += 1
+          stalePendingCents += amountCents
+          pkg.stalePendingCount += 1
+          pkg.stalePendingCents += amountCents
+        }
+      }
+    } else {
+      prePaymentDropoffCount += 1
+      prePaymentDropoffCents += amountCents
+      pkg.prePaymentDropoffCents += amountCents
+    }
+  }
+
+  const totalOrders = list.length
+  const netRetentionPct =
+    grossBookedCents > 0 ? Number(((netRealizedCents / grossBookedCents) * 100).toFixed(1)) : 0
+  const pendingInFlightPct =
+    grossBookedCents > 0 ? Number(((pendingInFlightCents / grossBookedCents) * 100).toFixed(1)) : 0
+  const prePaymentDropoffPct =
+    grossBookedCents > 0 ? Number(((prePaymentDropoffCents / grossBookedCents) * 100).toFixed(1)) : 0
+  const postPaymentRefundPct =
+    grossBookedCents > 0 ? Number(((postPaymentRefundCents / grossBookedCents) * 100).toFixed(1)) : 0
+
+  const combinedLeakageCents = prePaymentDropoffCents + postPaymentRefundCents + stalePendingCents
+  const leakageSharePct =
+    grossBookedCents > 0 ? Number(((combinedLeakageCents / grossBookedCents) * 100).toFixed(1)) : 0
+
+  const dominantLeakageStage = pickDominantLeakageStage(
+    prePaymentDropoffCents,
+    stalePendingCents,
+    postPaymentRefundCents,
+  )
+  const dominantLeakageLabel = LEAKAGE_STAGE_LABELS[dominantLeakageStage]
+
+  let status = 'healthy'
+  if (
+    leakageSharePct >= 25 ||
+    (grossBookedCents > 0 && netRetentionPct < 50 && combinedLeakageCents > 0)
+  ) {
+    status = 'leaking'
+  } else if (
+    leakageSharePct >= 10 ||
+    stalePendingCount >= 1 ||
+    (pendingCount > 0 && netRetentionPct < 80)
+  ) {
+    status = 'watch'
+  }
+
+  const packageBreakdown = [...packageMap.values()]
+    .map((pkg) => {
+      const leakageCents = pkg.prePaymentDropoffCents + pkg.postPaymentRefundCents + pkg.stalePendingCents
+      const pkgRetentionPct =
+        pkg.grossBookedCents > 0 ? Number(((pkg.netRealizedCents / pkg.grossBookedCents) * 100).toFixed(1)) : 0
+      const dominantStage = pickDominantLeakageStage(
+        pkg.prePaymentDropoffCents,
+        pkg.stalePendingCents,
+        pkg.postPaymentRefundCents,
+      )
+      return {
+        packageType: pkg.packageType,
+        totalOrders: pkg.totalOrders,
+        grossBookedCents: pkg.grossBookedCents,
+        netRealizedCents: pkg.netRealizedCents,
+        pendingInFlightCents: pkg.pendingInFlightCents,
+        stalePendingCount: pkg.stalePendingCount,
+        stalePendingCents: pkg.stalePendingCents,
+        prePaymentDropoffCents: pkg.prePaymentDropoffCents,
+        postPaymentRefundCents: pkg.postPaymentRefundCents,
+        leakageCents,
+        grossBookedAmount: (pkg.grossBookedCents / 100).toFixed(2),
+        netRealizedAmount: (pkg.netRealizedCents / 100).toFixed(2),
+        pendingInFlightAmount: (pkg.pendingInFlightCents / 100).toFixed(2),
+        stalePendingAmount: (pkg.stalePendingCents / 100).toFixed(2),
+        prePaymentDropoffAmount: (pkg.prePaymentDropoffCents / 100).toFixed(2),
+        postPaymentRefundAmount: (pkg.postPaymentRefundCents / 100).toFixed(2),
+        leakageAmount: (leakageCents / 100).toFixed(2),
+        netRetentionPct: pkgRetentionPct,
+        dominantStage,
+        dominantStageLabel: LEAKAGE_STAGE_LABELS[dominantStage],
+      }
+    })
+    .sort(
+      (a, b) =>
+        b.leakageCents - a.leakageCents ||
+        b.grossBookedCents - a.grossBookedCents ||
+        a.packageType.localeCompare(b.packageType),
+    )
+    .slice(0, 12)
+
+  const recommendations = []
+  if (dominantLeakageStage === 'post_payment_refund') {
+    recommendations.push(
+      `主导瓶颈为付后退款漏损（¥${(postPaymentRefundCents / 100).toFixed(2)} CNY，占下单总额 ${postPaymentRefundPct.toFixed(1)}%），建议强化开工前范围确认单与里程碑验收节点。`,
+    )
+  } else if (dominantLeakageStage === 'pre_payment_dropoff') {
+    recommendations.push(
+      `主导瓶颈为付前关闭流失（${prePaymentDropoffCount} 笔 / ¥${(prePaymentDropoffCents / 100).toFixed(2)} CNY，占比 ${prePaymentDropoffPct.toFixed(1)}%），建议检查收银台拉起速度与定金保障说明。`,
+    )
+  } else if (dominantLeakageStage === 'pending_stall') {
+    recommendations.push(
+      `主导瓶颈为超 ${staleHours}h 待付滞留（${stalePendingCount} 笔 / ¥${(stalePendingCents / 100).toFixed(2)} CNY），建议批量发送礼貌跟进文案或关闭过期单。`,
+    )
+  } else if (pendingCount > 0) {
+    recommendations.push(
+      `当前有 ${pendingCount} 笔待支付在途订单（¥${(pendingInFlightCents / 100).toFixed(2)} CNY），尚未超期，建议持续关注收银台完成情况。`,
+    )
+  }
+
+  const topLeakingPkg = packageBreakdown.find((p) => p.leakageCents > 0)
+  if (topLeakingPkg) {
+    recommendations.push(
+      `漏损最集中档位为「${topLeakingPkg.packageType}」（净留存率 ${topLeakingPkg.netRetentionPct.toFixed(1)}%，漏损 ¥${topLeakingPkg.leakageAmount} CNY，主因：${topLeakingPkg.dominantStageLabel}）。`,
+    )
+  }
+
+  if (recommendations.length === 0) {
+    recommendations.push(
+      `全生命周期转化顺畅：资金净留存率 ${netRetentionPct.toFixed(1)}%，无显著付前关闭、超期滞留或付后退款漏损。`,
+    )
+  }
+
+  return {
+    totalOrders,
+    paidOriginCount,
+    pendingCount,
+    stalePendingCount,
+    prePaymentDropoffCount,
+    postPaymentRefundCount,
+    grossBookedCents,
+    netRealizedCents,
+    pendingInFlightCents,
+    stalePendingCents,
+    prePaymentDropoffCents,
+    postPaymentRefundCents,
+    grossBookedAmount: (grossBookedCents / 100).toFixed(2),
+    netRealizedAmount: (netRealizedCents / 100).toFixed(2),
+    pendingInFlightAmount: (pendingInFlightCents / 100).toFixed(2),
+    stalePendingAmount: (stalePendingCents / 100).toFixed(2),
+    prePaymentDropoffAmount: (prePaymentDropoffCents / 100).toFixed(2),
+    postPaymentRefundAmount: (postPaymentRefundCents / 100).toFixed(2),
+    netRetentionPct,
+    pendingInFlightPct,
+    prePaymentDropoffPct,
+    postPaymentRefundPct,
+    leakageSharePct,
+    dominantLeakageStage,
+    dominantLeakageLabel,
+    status,
+    packageBreakdown,
+    recommendations,
   }
 }

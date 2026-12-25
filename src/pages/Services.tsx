@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router'
-import { ArrowRight, BadgeCheck, Calculator, Check, Clock3, Copy, FileCode2, Flower2, Layers, Mail, MapPin, Receipt, RotateCcw, Search } from 'lucide-react'
+import { ArrowRight, BadgeCheck, Calculator, Check, Clock3, Copy, FileCode2, Flower2, Layers, Mail, MapPin, Printer, Receipt, RotateCcw, Search } from 'lucide-react'
 import PageShell from '@/components/PageShell'
 import { usePageMeta } from '@/hooks/usePageMeta'
 import { ADDONS, PRICING_NOTES, SERVICE_COMPARISON_PACKAGES, SERVICES } from '@/data/services'
@@ -16,6 +16,10 @@ import {
   SERVICE_DELIVERABLE_CATEGORIES,
   SERVICE_DELIVERABLE_MATRIX,
 } from '../../shared/service-matrix.js'
+import {
+  buildServiceComparisonQuoteMarkdown,
+  computeServicePackageDiff,
+} from '../../shared/service-quote.js'
 
 const SCOPE = ['网站建设', '小程序开发', 'Web 应用 / 管理系统', 'AI 应用', '移动应用', 'UI 设计']
 
@@ -46,13 +50,24 @@ async function copyTextSafe(text: string): Promise<boolean> {
 
 export default function Services() {
   const [highlightedPkgId, setHighlightedPkgId] = useState<string>(SERVICE_COMPARISON_PACKAGES[2].id)
+  const [compareTierAId, setCompareTierAId] = useState<string>(SERVICE_COMPARISON_PACKAGES[0].id)
+  const [compareTierBId, setCompareTierBId] = useState<string>(SERVICE_COMPARISON_PACKAGES[2].id)
+  const [compareCopyStatus, setCompareCopyStatus] = useState('')
+  const [compareCopied, setCompareCopied] = useState(false)
   const [timelineTierId, setTimelineTierId] = useState<string>(DEFAULT_DELIVERY_TIMELINE_TIER_ID)
   const [matrixCopyStatus, setMatrixCopyStatus] = useState('')
   const [matrixCopied, setMatrixCopied] = useState(false)
   const [slaCategory, setSlaCategory] = useState('全部')
   const [slaQuery, setSlaQuery] = useState('')
   const copyTimerRef = useRef<number | undefined>(undefined)
+  const compareTimerRef = useRef<number | undefined>(undefined)
   const mountedRef = useRef(true)
+
+  const packageDiff = useMemo(() => {
+    const pkgA = SERVICE_COMPARISON_PACKAGES.find((p) => p.id === compareTierAId) ?? SERVICE_COMPARISON_PACKAGES[0]
+    const pkgB = SERVICE_COMPARISON_PACKAGES.find((p) => p.id === compareTierBId) ?? SERVICE_COMPARISON_PACKAGES[2]
+    return computeServicePackageDiff(pkgA, pkgB)
+  }, [compareTierAId, compareTierBId])
 
   const deliveryTimeline = useMemo(
     () => buildDeliveryTimelinePreview(timelineTierId),
@@ -75,8 +90,30 @@ export default function Services() {
     return () => {
       mountedRef.current = false
       if (copyTimerRef.current !== undefined) window.clearTimeout(copyTimerRef.current)
+      if (compareTimerRef.current !== undefined) window.clearTimeout(compareTimerRef.current)
     }
   }, [])
+
+  async function handleCopyCompareQuote() {
+    const pkgA = SERVICE_COMPARISON_PACKAGES.find((p) => p.id === compareTierAId) ?? SERVICE_COMPARISON_PACKAGES[0]
+    const pkgB = SERVICE_COMPARISON_PACKAGES.find((p) => p.id === compareTierBId) ?? SERVICE_COMPARISON_PACKAGES[2]
+    const result = buildServiceComparisonQuoteMarkdown(pkgA, pkgB)
+    const ok = await copyTextSafe(result.markdown)
+    if (!mountedRef.current) return
+    setCompareCopied(ok)
+    setCompareCopyStatus(
+      ok
+        ? `已复制「${pkgA.name}」vs「${pkgB.name}」报价对比简报（Markdown），可直接粘贴给团队评审`
+        : '无法自动复制报价对比简报，请检查浏览器剪贴板权限',
+    )
+    if (compareTimerRef.current !== undefined) window.clearTimeout(compareTimerRef.current)
+    compareTimerRef.current = window.setTimeout(() => {
+      if (!mountedRef.current) return
+      setCompareCopied(false)
+      setCompareCopyStatus('')
+      compareTimerRef.current = undefined
+    }, 2400)
+  }
 
   async function handleCopyMatrix() {
     const md = formatServiceComparisonMarkdown(SERVICE_COMPARISON_PACKAGES)
@@ -343,6 +380,171 @@ export default function Services() {
                 })}
               </tbody>
             </table>
+          </div>
+
+          {/* 双方案并排差额对比与可打印报价简报 */}
+          <div
+            data-services-compare
+            aria-label="双方案并排报价与工期对比"
+            className="mt-6 rounded-[1.75rem] border border-pink-100 bg-white p-5 shadow-sm sm:p-6"
+          >
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+              <div>
+                <span className="text-[11px] font-bold tracking-[0.2em] text-[#f27dab]">SIDE-BY-SIDE QUOTE DIFF</span>
+                <h3 className="mt-1.5 text-lg font-black text-[#2e3060]">
+                  双方案并排报价与工期差额对比
+                </h3>
+                <p className="mt-1 text-xs text-[#6b6e9e]">
+                  任选 2 个方案实时对比整数人民币预算差额、典型工期差额与交付物 SLA，支持一键复制 Markdown 或直接打印报价简报。
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  data-services-compare-copy
+                  onClick={() => void handleCopyCompareQuote()}
+                  className="no-print inline-flex items-center gap-1.5 rounded-full border border-purple-200 bg-purple-50/70 px-3.5 py-1.5 text-xs font-bold text-[#6f48a3] transition-colors hover:border-[#8b5fbf] hover:bg-purple-50"
+                >
+                  {compareCopied ? (
+                    <Check className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
+                  ) : (
+                    <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                  )}
+                  <span>{compareCopied ? '已复制对比简报' : '复制报价对比 (.md)'}</span>
+                </button>
+                <button
+                  type="button"
+                  data-services-compare-print
+                  onClick={() => window.print()}
+                  className="no-print inline-flex items-center gap-1.5 rounded-full border border-pink-200 bg-white px-3.5 py-1.5 text-xs font-bold text-[#e2548f] transition-colors hover:border-[#f27dab] hover:bg-pink-50"
+                >
+                  <Printer className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>打印报价简报</span>
+                </button>
+              </div>
+            </div>
+
+            {compareCopyStatus && (
+              <div
+                role="status"
+                aria-live="polite"
+                data-services-compare-status
+                className="no-print mt-3 rounded-2xl bg-emerald-50 px-4 py-2 text-xs font-medium text-emerald-700"
+              >
+                {compareCopyStatus}
+              </div>
+            )}
+
+            <div className="no-print mt-4 grid gap-3 sm:grid-cols-2">
+              <div className="min-w-0">
+                <label htmlFor="services-compare-a" className="block text-[11px] font-bold text-[#8b8fd0]">
+                  基准方案 A
+                </label>
+                <select
+                  id="services-compare-a"
+                  data-services-compare-select-a
+                  value={compareTierAId}
+                  onChange={(event) => setCompareTierAId(event.target.value)}
+                  className="mt-1 w-full rounded-2xl border border-pink-100 bg-[#fffafc] px-3 py-2 text-xs font-semibold text-[#2e3060] outline-none focus:border-[#f27dab] focus:bg-white"
+                >
+                  {SERVICE_COMPARISON_PACKAGES.map((pkg) => (
+                    <option key={pkg.id} value={pkg.id}>
+                      {pkg.name}（{pkg.priceRange}）
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="min-w-0">
+                <label htmlFor="services-compare-b" className="block text-[11px] font-bold text-[#8b8fd0]">
+                  对比方案 B
+                </label>
+                <select
+                  id="services-compare-b"
+                  data-services-compare-select-b
+                  value={compareTierBId}
+                  onChange={(event) => setCompareTierBId(event.target.value)}
+                  className="mt-1 w-full rounded-2xl border border-pink-100 bg-[#fffafc] px-3 py-2 text-xs font-semibold text-[#2e3060] outline-none focus:border-[#f27dab] focus:bg-white"
+                >
+                  {SERVICE_COMPARISON_PACKAGES.map((pkg) => (
+                    <option key={pkg.id} value={pkg.id}>
+                      {pkg.name}（{pkg.priceRange}）
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <div className="mt-4 grid gap-3 md:grid-cols-3">
+              <div className="min-w-0 rounded-2xl border border-pink-50 bg-[#fffafc] p-4">
+                <div className="text-[11px] font-bold text-[#8b8fd0]">方案 A · {packageDiff.tierA.badge}</div>
+                <div className="mt-1 text-sm font-black text-[#2e3060]">{packageDiff.tierA.name}</div>
+                <div className="mt-1.5 font-mono text-base font-black tabular-nums text-[#e2548f]">
+                  {packageDiff.priceRangeA}
+                </div>
+                <div className="mt-1 font-mono text-xs tabular-nums text-[#4b4e9b]">
+                  {packageDiff.tierA.cycle} · 典型 {packageDiff.tierA.typicalDays} 工作日
+                </div>
+                <p className="mt-2 text-xs leading-relaxed text-[#6b6e9e]">
+                  <strong className="font-bold text-[#2e3060]">交付物：</strong>
+                  {packageDiff.tierA.deliverables}
+                </p>
+                <p className="mt-1 text-[11px] leading-relaxed text-[#8b8fd0]">
+                  <strong className="font-bold text-[#2e3060]">SLA：</strong>
+                  {packageDiff.tierA.support}
+                </p>
+              </div>
+
+              <div className="min-w-0 rounded-2xl border border-pink-50 bg-[#fffafc] p-4">
+                <div className="text-[11px] font-bold text-[#8b8fd0]">方案 B · {packageDiff.tierB.badge}</div>
+                <div className="mt-1 text-sm font-black text-[#2e3060]">{packageDiff.tierB.name}</div>
+                <div className="mt-1.5 font-mono text-base font-black tabular-nums text-[#e2548f]">
+                  {packageDiff.priceRangeB}
+                </div>
+                <div className="mt-1 font-mono text-xs tabular-nums text-[#4b4e9b]">
+                  {packageDiff.tierB.cycle} · 典型 {packageDiff.tierB.typicalDays} 工作日
+                </div>
+                <p className="mt-2 text-xs leading-relaxed text-[#6b6e9e]">
+                  <strong className="font-bold text-[#2e3060]">交付物：</strong>
+                  {packageDiff.tierB.deliverables}
+                </p>
+                <p className="mt-1 text-[11px] leading-relaxed text-[#8b8fd0]">
+                  <strong className="font-bold text-[#2e3060]">SLA：</strong>
+                  {packageDiff.tierB.support}
+                </p>
+              </div>
+
+              <div className="min-w-0 rounded-2xl border border-pink-100 bg-[#fff7fb] p-4">
+                <div className="text-[11px] font-bold text-[#e2548f]">预算与工期差额（B - A）</div>
+                <div className="mt-2 space-y-1.5 font-mono text-xs tabular-nums">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[#6b6e9e]">起步价差额</span>
+                    <span className="font-black text-[#2e3060]" data-compare-price-delta>
+                      {packageDiff.minPriceDeltaLabel}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[#6b6e9e]">封顶价差额</span>
+                    <span className="font-bold text-[#4b4e9b]">{packageDiff.maxPriceDeltaLabel}</span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[#6b6e9e]">典型工期差额</span>
+                    <span className="font-bold text-[#6f48a3]" data-compare-days-delta>
+                      {packageDiff.typicalDaysDeltaLabel}
+                    </span>
+                  </div>
+                </div>
+                <div className="mt-3 border-t border-pink-100 pt-2.5 text-[11px] leading-relaxed text-[#6b6e9e]">
+                  <div>
+                    <strong className="font-bold text-[#2e3060]">方案 B 新增重点：</strong>
+                    {packageDiff.onlyInB.length > 0 ? packageDiff.onlyInB.join(' · ') : '与方案 A 交付维度一致'}
+                  </div>
+                  <div className="mt-1">
+                    <strong className="font-bold text-[#2e3060]">共同保障：</strong>
+                    100% 源码移交 · 30 天质保 · 定金全额抵扣
+                  </div>
+                </div>
+              </div>
+            </div>
           </div>
         </div>
       </section>

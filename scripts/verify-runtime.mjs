@@ -344,6 +344,33 @@ async function runWithNodePlaywright(chromium, origin) {
           ) {
             failures.push(`${vpName} /services delivery timeline toggle failed (stages=${initTimelineStages}, pressed=${adminOpsPressed}, adminOps=${adminOpsSummary}, ai=${aiSummary})`)
           }
+          // 双方案并排差额对比 + 复制报价对比 (.md) + @media print 隐藏按钮（0 网络请求）
+          await page.selectOption('[data-services-compare-select-a]', 'web-fullstack')
+          await page.selectOption('[data-services-compare-select-b]', 'admin-ops')
+          const cmpPriceDelta = ((await page.locator('[data-compare-price-delta]').textContent()) || '').trim()
+          const cmpDaysDelta = ((await page.locator('[data-compare-days-delta]').textContent()) || '').trim()
+          await page.click('[data-services-compare-copy]')
+          const cmpCopyStatus = (await page.locator('[data-services-compare-status]').textContent()) || ''
+          await page.emulateMedia({ media: 'print' })
+          const svcPrintOk = await page.evaluate(() => {
+            const copyBtn = document.querySelector('[data-services-compare-copy]')
+            const printBtn = document.querySelector('[data-services-compare-print]')
+            const card = document.querySelector('[data-services-compare]')
+            return (
+              Boolean(copyBtn && getComputedStyle(copyBtn).display === 'none') &&
+              Boolean(printBtn && getComputedStyle(printBtn).display === 'none') &&
+              Boolean(card && getComputedStyle(card).display !== 'none')
+            )
+          })
+          await page.emulateMedia({ media: 'screen' })
+          if (
+            cmpPriceDelta !== '+¥8,500' ||
+            cmpDaysDelta !== '+12 工作日' ||
+            !cmpCopyStatus.includes('已复制') ||
+            !svcPrintOk
+          ) {
+            failures.push(`${vpName} /services 2-package diff/copy/print failed (price=${cmpPriceDelta}, days=${cmpDaysDelta}, status=${cmpCopyStatus}, printOk=${svcPrintOk})`)
+          }
         }
         if (spec.path === '/cases') {
           await page.click('[data-case-kind="AI 应用"]')
@@ -691,6 +718,13 @@ async function runWithNodePlaywright(chromium, origin) {
     if (!recScorecardGrade || !recScorecardText.includes('资金对账健康评分卡') || !recScorecardText.includes('应收待付')) {
       failures.push(`e2e: admin reconciliation scorecard missing (grade=${recScorecardGrade}): ${recScorecardText}`)
     }
+    const bnStatus = await e2ePage.locator('[data-admin-lifecycle-bottleneck]').getAttribute('data-bottleneck-status')
+    const bnStage = await e2ePage.locator('[data-admin-lifecycle-bottleneck]').getAttribute('data-dominant-leakage')
+    const bnText = (await e2ePage.locator('[data-admin-lifecycle-bottleneck]').textContent()) || ''
+    const bnPkgCount = await e2ePage.locator('[data-bottleneck-package="管理系统"]').count()
+    if (bnStatus !== 'watch' || bnStage !== 'none' || !bnText.includes('订单生命周期漏损与瓶颈诊断') || bnPkgCount !== 1) {
+      failures.push(`e2e: admin lifecycle bottleneck panel invalid (status=${bnStatus}, stage=${bnStage}, pkg=${bnPkgCount}): ${bnText}`)
+    }
     const agingBucketCount = await e2ePage.locator('[data-admin-aging-buckets] [data-aging-bucket]').count()
     const weeklyBucketCount = await e2ePage.locator('[data-admin-weekly-trend] [data-weekly-bucket]').count()
     const under1hText = (await e2ePage.locator('[data-aging-bucket="under_1h"]').textContent()) || ''
@@ -1024,6 +1058,22 @@ with sync_playwright() as p:
                 tl_ai_sum = page.locator('[data-timeline-summary]').text_content() or ""
                 if tl_stages != 4 or tl_pressed != "true" or "22 工作日" not in tl_admin_sum or "18 工作日" not in tl_ai_sum:
                     failures.append(f"{vp_name} /services delivery timeline toggle failed (stages={tl_stages}, pressed={tl_pressed}, adminOps={tl_admin_sum}, ai={tl_ai_sum})")
+                page.select_option('[data-services-compare-select-a]', 'web-fullstack')
+                page.select_option('[data-services-compare-select-b]', 'admin-ops')
+                cmp_p = (page.locator('[data-compare-price-delta]').text_content() or "").strip()
+                cmp_d = (page.locator('[data-compare-days-delta]').text_content() or "").strip()
+                page.click('[data-services-compare-copy]')
+                cmp_st = page.locator('[data-services-compare-status]').text_content() or ""
+                page.emulate_media(media="print")
+                svc_print_ok = page.evaluate("""() => {
+                  const copyBtn = document.querySelector('[data-services-compare-copy]');
+                  const printBtn = document.querySelector('[data-services-compare-print]');
+                  const card = document.querySelector('[data-services-compare]');
+                  return Boolean(copyBtn && getComputedStyle(copyBtn).display === 'none') && Boolean(printBtn && getComputedStyle(printBtn).display === 'none') && Boolean(card && getComputedStyle(card).display !== 'none');
+                }""")
+                page.emulate_media(media="screen")
+                if cmp_p != "+¥8,500" or cmp_d != "+12 工作日" or "已复制" not in cmp_st or not svc_print_ok:
+                    failures.append(f"{vp_name} /services 2-package diff/copy/print failed (price={cmp_p}, days={cmp_d}, status={cmp_st}, printOk={svc_print_ok})")
             if route == "/cases":
                 page.click('[data-case-kind="AI 应用"]')
                 if page.locator("[data-case-card]").count() != 1:
@@ -1278,6 +1328,12 @@ with sync_playwright() as p:
     rec_txt = e2e_page.locator('[data-admin-reconciliation-scorecard]').text_content() or ""
     if not rec_grade or "资金对账健康评分卡" not in rec_txt or "应收待付" not in rec_txt:
         failures.append(f"e2e: admin reconciliation scorecard missing (grade={rec_grade}): {rec_txt}")
+    bn_st = e2e_page.locator('[data-admin-lifecycle-bottleneck]').get_attribute("data-bottleneck-status")
+    bn_dom = e2e_page.locator('[data-admin-lifecycle-bottleneck]').get_attribute("data-dominant-leakage")
+    bn_txt = e2e_page.locator('[data-admin-lifecycle-bottleneck]').text_content() or ""
+    bn_pkg = e2e_page.locator('[data-bottleneck-package="管理系统"]').count()
+    if bn_st != "watch" or bn_dom != "none" or "订单生命周期漏损与瓶颈诊断" not in bn_txt or bn_pkg != 1:
+        failures.append(f"e2e: admin lifecycle bottleneck panel invalid (status={bn_st}, stage={bn_dom}, pkg={bn_pkg}): {bn_txt}")
     ag_cnt = e2e_page.locator('[data-admin-aging-buckets] [data-aging-bucket]').count()
     wk_cnt = e2e_page.locator('[data-admin-weekly-trend] [data-weekly-bucket]').count()
     u1h_txt = e2e_page.locator('[data-aging-bucket="under_1h"]').text_content() or ""

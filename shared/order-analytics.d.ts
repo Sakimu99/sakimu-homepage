@@ -470,3 +470,70 @@ export declare function computeOrderReconciliationSummary(
   orders?: readonly unknown[],
   nowMsOrOptions?: number | OrderReconciliationSummaryOptions,
 ): OrderReconciliationSummary
+
+export type LifecycleDominantLeakageStage =
+  | 'none'
+  | 'pre_payment_dropoff'
+  | 'pending_stall'
+  | 'post_payment_refund'
+
+export type LifecycleBottleneckStatus = 'idle' | 'healthy' | 'watch' | 'leaking'
+
+export interface LifecyclePackageLeakageItem {
+  packageType: string
+  totalOrders: number
+  grossBookedCents: number
+  netRealizedCents: number
+  pendingInFlightCents: number
+  stalePendingCount: number
+  stalePendingCents: number
+  prePaymentDropoffCents: number
+  postPaymentRefundCents: number
+  leakageCents: number
+  grossBookedAmount: string
+  netRealizedAmount: string
+  pendingInFlightAmount: string
+  stalePendingAmount: string
+  prePaymentDropoffAmount: string
+  postPaymentRefundAmount: string
+  leakageAmount: string
+  netRetentionPct: number
+  dominantStage: LifecycleDominantLeakageStage
+  dominantStageLabel: string
+}
+
+export interface LifecycleBottleneckReport {
+  totalOrders: number
+  paidOriginCount: number
+  pendingCount: number
+  stalePendingCount: number
+  prePaymentDropoffCount: number
+  postPaymentRefundCount: number
+  grossBookedCents: number
+  netRealizedCents: number
+  pendingInFlightCents: number
+  stalePendingCents: number
+  prePaymentDropoffCents: number
+  postPaymentRefundCents: number
+  grossBookedAmount: string
+  netRealizedAmount: string
+  pendingInFlightAmount: string
+  stalePendingAmount: string
+  prePaymentDropoffAmount: string
+  postPaymentRefundAmount: string
+  netRetentionPct: number
+  pendingInFlightPct: number
+  prePaymentDropoffPct: number
+  postPaymentRefundPct: number
+  leakageSharePct: number
+  dominantLeakageStage: LifecycleDominantLeakageStage
+  dominantLeakageLabel: string
+  status: LifecycleBottleneckStatus
+  packageBreakdown: LifecyclePackageLeakageItem[]
+  recommendations: string[]
+}
+
+export declare function computeLifecycleBottleneckReport(
+  orders?: readonly unknown[],
+  nowMsOrOptions?: number | OrderReconciliationSummaryOptions,
+): LifecycleBottleneckReport
